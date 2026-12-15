@@ -24,7 +24,7 @@ const ctx = vm.createContext({
     return { ok: !!b, arrayBuffer: async () => b };
   },
 });
-vm.runInContext(src + "\nglobalThis.ACTIONS = ACTIONS;", ctx);
+vm.runInContext(src + "\nglobalThis.ACTIONS = ACTIONS; globalThis.lightData = lightData;", ctx);
 const up = (bytes, name = "a.png") => ctx.ACTIONS.upload({ dir: "assets/claude/npc", name, data: Buffer.from(bytes).toString("base64") });
 const check = (c, m) => { console.log(c ? "ok  " : "FAIL", m); if (!c) process.exitCode = 1; };
 
@@ -38,3 +38,13 @@ r = await up([7], "Хозяин бала.png");
 check(r.uploaded && store.has("assets/claude/npc/Хозяин бала.png"), "cyrillic name uploaded");
 r = await up([7], "Хозяин бала.png");
 check(r.reused, "cyrillic name recognised after browse (URL-encoded listing)");
+
+// Light placement: image fractions → scene px, radius → distance units (5 ft per 100 px).
+const L = ctx.lightData({ x: 0.25, y: 0.5, radius: 0.1, color: "#ff9329", animation: "torch" },
+  { width: 2000, height: 1000, sceneX: 0, sceneY: 0, size: 100, distance: 5 });
+check(L.x === 500 && L.y === 500 && L.config.dim === 10 && L.config.bright === 5
+  && L.config.color === "#ff9329" && L.config.animation.type === "torch", `light → ${JSON.stringify(L)}`);
+const L2 = ctx.lightData({ x: 0, y: 1, radius: 0.05, bright: 0, angle: 90, rotation: 180 },
+  { width: 1000, height: 800, sceneX: 250, sceneY: 200, size: 50, distance: 1 });
+check(L2.x === 250 && L2.y === 1000 && L2.config.dim === 1 && L2.config.bright === 0 && L2.config.angle === 90
+  && L2.rotation === 180 && !L2.config.color, "light with padding offset, cone, no colour");

@@ -91,6 +91,12 @@ await callT("foundry_update_npc", { name: "Old", image: "Леди 2.5/a b.png", 
 check(last("createNpc").params.update === true && last("createNpc").params.name === "Old" && last("upload").params.overwrite === true,
   "update_npc: update=true, overwriteImage passed to upload");
 check(last("createScene").params.activate === false, "create_scene never activates");
+await callT("foundry_create_scene", { name: "L", image: "icons/a.webp", darkness: 0.7,
+  lights: [{ x: 0.25, y: 0.5, radius: 0.1, color: "#ff9329", animation: "torch" }] });
+check(last("createScene").params.lights?.[0]?.animation === "torch" && last("createScene").params.darkness === 0.7,
+  "create_scene forwards lights and darkness");
+r = await callT("foundry_create_scene", { name: "L", image: "icons/a.webp", lights: [{ x: 1.5, y: 0, radius: 0.1 }] });
+check(r.err, "light outside the image is rejected");
 await callT("foundry_activate_scene", { scene: "S" });
 check(last("eval").params.code.includes('"S"') && last("eval").params.code.includes("activate()"), "activate_scene evals activate");
 

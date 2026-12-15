@@ -82,7 +82,8 @@ The address of the MCP server for the module is set in Foundry itself: Configure
 - `foundry_browse`: list files in a Data folder (defaults to `uploadRoot`)
 - `foundry_create_npc`: create a new actor whose portrait and token use the same image. The image goes into the folder for the actor's type. Fails if an actor with that name exists; never overwrites files.
 - `foundry_update_npc`: update an existing actor (image, description, folder). `overwriteImage=true` overwrites the image file.
-- `foundry_create_scene`: create a scene sized to its image, optionally with tokens and a journal note. The image goes into the scene folder. Never activates the scene or overwrites files.
+- `foundry_create_scene`: create a scene sized to its image, optionally with tokens, lights and a journal note. The image goes into the scene folder. Never activates the scene or overwrites files.
+  Lights (`lights`) are placed by Claude from the image: it finds torches, lamps, windows and fires and passes their position and radius as fractions of the image (0..1), with optional colour, animation (`torch`, `flame`, `pulse`, …) and cone angle. `darkness` (0..1) sets the scene's darkness level so the lights show.
 - `foundry_activate_scene`: activate a scene (show it to players) by name or id
 - `foundry_upload`: put a local image into the folder for a given type, without creating a document; never overwrites
 - `foundry_eval`: run arbitrary JS in the GM client

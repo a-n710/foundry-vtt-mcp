@@ -53,6 +53,21 @@ const fileUrl = (src) => (/^https?:/.test(src) ? src
   : foundry.utils.getRoute(src.split("/").map((p) => encodeURIComponent(decodeURIComponentSafe(p))).join("/")));
 function decodeURIComponentSafe(s) { try { return decodeURIComponent(s); } catch { return s; } }
 
+// Light from image-relative values (x, y, radius as fractions of the image) → AmbientLight data.
+// Radii go from pixels to scene distance units (grid.distance per grid.size px).
+function lightData(l, { width, height, sceneX = 0, sceneY = 0, size, distance }) {
+  const units = (px) => Math.round(((px * distance) / size) * 100) / 100;
+  const dimPx = l.radius * width;
+  const config = { dim: units(dimPx), bright: units(dimPx * (l.bright ?? 0.5)), alpha: l.alpha ?? 0.5 };
+  if (l.color) config.color = l.color;
+  if (l.angle) config.angle = l.angle;
+  if (l.animation) config.animation = { type: l.animation, speed: 3, intensity: 3 };
+  return {
+    x: Math.round(sceneX + l.x * width), y: Math.round(sceneY + l.y * height),
+    rotation: l.rotation ?? 0, walls: true, config,
+  };
+}
+
 function imageSize(src) {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -119,7 +134,7 @@ const ACTIONS = {
     return { id: actor.id, name: actor.name, type: actor.type, updated: !!existing };
   },
 
-  async createScene({ name, image, folder, gridSize = 100, gridless = true, tokens = [], activate, notes }) {
+  async createScene({ name, image, folder, gridSize = 100, gridless = true, tokens = [], lights = [], darkness, activate, notes }) {
     const { width, height } = await imageSize(image);
     const f = await getFolder(folder, "Scene");
     const data = {
@@ -128,6 +143,7 @@ const ACTIONS = {
       grid: { type: gridless ? 0 : 1, size: gridSize },
       tokenVision: false,
     };
+    if (darkness != null) data.environment = { darknessLevel: darkness };
     if (f) data.folder = f.id;
     const scene = await Scene.create(data);
 
@@ -147,6 +163,16 @@ const ACTIONS = {
       placed.push({ name: an });
     }
 
+    let lightCount = 0;
+    if (lights.length) {
+      const dims = {
+        width, height, sceneX: scene.dimensions?.sceneX ?? 0, sceneY: scene.dimensions?.sceneY ?? 0,
+        size: scene.grid?.size ?? gridSize, distance: scene.grid?.distance ?? 1,
+      };
+      const made = await scene.createEmbeddedDocuments("AmbientLight", lights.map((l) => lightData(l, dims)));
+      lightCount = made.length;
+    }
+
     if (notes) {
       const j = await JournalEntry.create({ name, pages: [{ name, type: "text", text: { content: notes } }] });
       await scene.update({ journal: j.id });
@@ -156,7 +182,7 @@ const ACTIONS = {
       await scene.update({ thumb: t.thumb });
     } catch {}
     if (activate) await scene.activate();
-    return { id: scene.id, name: scene.name, width, height, tokens: placed };
+    return { id: scene.id, name: scene.name, width, height, tokens: placed, lights: lightCount };
   },
 
   // Same name + same bytes → reuse; same name + other bytes → name-2, name-3… (unless overwrite).

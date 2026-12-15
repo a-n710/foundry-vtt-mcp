@@ -229,8 +229,22 @@ server.tool("foundry_update_npc",
     return npcCall(a, { update: true, overwrite: !!overwriteImage });
   }));
 
+const lightArg = z.object({
+  x: z.number().min(0).max(1).describe("Центр по горизонтали, доля ширины картинки (0 — левый край, 1 — правый)"),
+  y: z.number().min(0).max(1).describe("Центр по вертикали, доля высоты картинки (0 — верх, 1 — низ)"),
+  radius: z.number().gt(0).max(2).describe("Радиус тусклого света, доля ширины картинки (свеча ~0.03, факел ~0.08, костёр ~0.15)"),
+  bright: z.number().min(0).max(1).optional().describe("Радиус яркого света как доля radius, по умолчанию 0.5"),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Цвет #rrggbb (огонь ~#ff9329, луна ~#a8c8ff); без цвета — белый"),
+  alpha: z.number().min(0).max(1).optional().describe("Интенсивность окраски, по умолчанию 0.5"),
+  animation: z.string().optional().describe("Анимация Foundry: torch, flame, pulse, fog, wave, ghost, energy, … Без неё — ровный свет"),
+  angle: z.number().gt(0).max(360).optional().describe("Угол конуса в градусах (окно, прожектор); по умолчанию 360"),
+  rotation: z.number().optional().describe("Направление конуса в градусах"),
+});
+
 server.tool("foundry_create_scene",
-  "Создать сцену с фоном из картинки (размер берётся из картинки), опционально поставить токены актёров. " +
+  "Создать сцену с фоном из картинки (размер берётся из картинки), опционально поставить токены актёров и свет. " +
+  "Чтобы расставить свет по картинке: посмотри картинку, найди источники (факелы, лампы, окна, костры, магию) " +
+  "и передай lights с координатами в долях картинки; для тёмной сцены задай darkness. " +
   "Сцена не активируется (для этого foundry_activate_scene), файлы не перезаписываются.",
   {
     name: z.string(),
@@ -240,6 +254,8 @@ server.tool("foundry_create_scene",
     gridless: z.boolean().optional().describe("Без сетки (по умолчанию true)"),
     tokens: z.array(z.string()).optional().describe("Имена актёров, чьи токены поставить на сцену"),
     notes: z.string().optional().describe("Текст в журнал, привязанный к сцене"),
+    lights: z.array(lightArg).optional().describe("Источники света на сцене"),
+    darkness: z.number().min(0).max(1).optional().describe("Темнота сцены: 0 — день, 1 — ночь; без света источники почти не видны"),
     ...subfolderArg,
   },
   wrap(async ({ subfolder, ...a }) => {
