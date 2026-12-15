@@ -89,7 +89,13 @@ function toLocalPath(p) {
 // Copies <sync copy> → <Data>/<dir>/<name> on the Foundry machine with the same dedupe rule as the
 // browser upload (same bytes → reuse, other bytes → name-2…). Exit 3 = source not synced yet.
 const REMOTE_COPY = `set -e
-src=$1; dir=$2; name=$3; overwrite=$4
+src=$1; dir=$2; name=$3; overwrite=$4; alt=$5
+# Args arrive single-quoted, so expand a leading ~/ ourselves.
+case $src in "~/"*) src="$HOME/\${src#??}";; esac
+case $alt in "~/"*) alt="$HOME/\${alt#??}";; esac
+case $dir in "~/"*) dir="$HOME/\${dir#??}";; esac
+# Same name in the other Unicode form (macOS NFD vs Linux NFC).
+[ -f "$src" ] || { [ -n "$alt" ] && [ -f "$alt" ] && src=$alt; }
 [ -f "$src" ] || exit 3
 mkdir -p "$dir"
 stem=\${name%.*}; ext=; case $name in ?*.*) ext=".\${name##*.}";; esac
@@ -124,8 +130,10 @@ async function copyViaSsh(cfg, local, dir, name, overwrite) {
   const root = cfg.localImagesRoot;
   const rel = root ? path.relative(root, local) : "..";
   if (rel.startsWith("..") || path.isAbsolute(rel)) return { skip: "файл вне localImagesRoot" };
-  const src = `${cfg.ssh.syncRoot}/${rel.split(path.sep).join("/")}`;
-  const r = await ssh(cfg.ssh.host, [src, `${cfg.ssh.dataRoot}/${dir}`, name, overwrite ? "1" : "0"], REMOTE_COPY);
+  const remote = `${cfg.ssh.syncRoot}/${rel.split(path.sep).join("/")}`;
+  const src = remote.normalize("NFC");
+  const r = await ssh(cfg.ssh.host,
+    [src, `${cfg.ssh.dataRoot}/${dir}`, name, overwrite ? "1" : "0", remote.normalize("NFD")], REMOTE_COPY);
   if (r.code === 3) return { skip: `на сервере ещё нет ${src}` };
   const m = /^(REUSED|COPIED) (.+)$/m.exec(r.out);
   if (r.code !== 0 || !m) return { skip: `ssh: ${r.err || r.out || `exit ${r.code}`}` };
@@ -175,35 +183,55 @@ server.tool("foundry_browse", "Посмотреть файлы в папке Fou
   { path: z.string().optional().describe("Путь в Foundry Data, по умолчанию uploadRoot из конфига") },
   wrap((a) => call("browse", { path: a.path || config().uploadRoot })));
 
-const imageArgs = {
-  subfolder: z.string().optional().describe("Подпапка внутри папки типа; по умолчанию = folder"),
-  overwriteImage: z.boolean().optional().describe("Перезаписать файл с тем же именем, а не сохранить рядом как name-2"),
+// Tools are split by risk so permissions can be granted per tool name:
+//   safe (only add things): foundry_create_npc, foundry_create_scene, foundry_upload
+//   changes existing data:  foundry_update_npc (may overwrite the image file), foundry_activate_scene
+const subfolderArg = { subfolder: z.string().optional().describe("Подпапка внутри папки типа; по умолчанию = folder") };
+const npcArgs = {
+  name: z.string(),
+  image: z.string().describe("Локальный путь (абсолютный или относительно localImagesRoot) — будет загружен; или путь в Foundry Data"),
+  description: z.string().optional().describe("HTML/текст описания"),
+  folder: z.string().optional().describe("Имя папки актёров (создастся при необходимости)"),
+  actorType: z.string().optional().describe("Тип актёра, по умолчанию npc.actorType из конфига"),
+  descriptionField: z.string().optional().describe("Поле описания, по умолчанию npc.descriptionField из конфига"),
+  ...subfolderArg,
 };
 
+async function npcCall({ subfolder, ...a }, { update, overwrite }) {
+  const { npc } = config();
+  const actorType = a.actorType || npc.actorType;
+  const img = await ensureUploaded(a.image, actorType, subfolder ?? a.folder, overwrite);
+  const r = await call("createNpc", {
+    ...a, image: img.path, actorType, update,
+    descriptionField: a.descriptionField ?? npc.descriptionField,
+  });
+  return { ...r, image: img };
+}
+
+const actorExists = async (name) =>
+  (await call("list", { kind: "Actor", search: name })).some((d) => d.name === name);
+
 server.tool("foundry_create_npc",
-  "Создать NPC-актёра: одна картинка = портрет и токен. update=true — обновить существующего с тем же именем.",
-  {
-    name: z.string(),
-    image: z.string().describe("Локальный путь (абсолютный или относительно localImagesRoot) — будет загружен; или путь в Foundry Data"),
-    description: z.string().optional().describe("HTML/текст описания"),
-    folder: z.string().optional().describe("Имя папки актёров (создастся при необходимости)"),
-    actorType: z.string().optional().describe("Тип актёра, по умолчанию npc.actorType из конфига"),
-    descriptionField: z.string().optional().describe("Поле описания, по умолчанию npc.descriptionField из конфига"),
-    update: z.boolean().optional(),
-    ...imageArgs,
-  },
-  wrap(async ({ subfolder, overwriteImage, ...a }) => {
-    const { npc } = config();
-    const actorType = a.actorType || npc.actorType;
-    const img = await ensureUploaded(a.image, actorType, subfolder ?? a.folder, overwriteImage);
-    const r = await call("createNpc", {
-      ...a, image: img.path, actorType, descriptionField: a.descriptionField ?? npc.descriptionField,
-    });
-    return { ...r, image: img };
+  "Создать НОВОГО NPC-актёра: одна картинка = портрет и токен. Ничего не перезаписывает: " +
+  "если актёр с таким именем есть — ошибка (используй foundry_update_npc); файл с тем же именем, но другим содержимым сохранится как name-2.",
+  npcArgs,
+  wrap(async (a) => {
+    if (await actorExists(a.name)) throw new Error(`Актёр «${a.name}» уже есть — для изменения используй foundry_update_npc.`);
+    return npcCall(a, { update: false, overwrite: false });
+  }));
+
+server.tool("foundry_update_npc",
+  "Обновить существующего NPC (по имени): портрет/токен, описание, папку. " +
+  "overwriteImage=true — перезаписать файл картинки с тем же именем на сервере.",
+  { ...npcArgs, overwriteImage: z.boolean().optional() },
+  wrap(async ({ overwriteImage, ...a }) => {
+    if (!(await actorExists(a.name))) throw new Error(`Актёра «${a.name}» нет — используй foundry_create_npc.`);
+    return npcCall(a, { update: true, overwrite: !!overwriteImage });
   }));
 
 server.tool("foundry_create_scene",
-  "Создать сцену с фоном из картинки (размер берётся из картинки), опционально поставить токены актёров.",
+  "Создать сцену с фоном из картинки (размер берётся из картинки), опционально поставить токены актёров. " +
+  "Сцена не активируется (для этого foundry_activate_scene), файлы не перезаписываются.",
   {
     name: z.string(),
     image: z.string(),
@@ -211,29 +239,36 @@ server.tool("foundry_create_scene",
     gridSize: z.number().optional().describe("px на клетку, по умолчанию 100"),
     gridless: z.boolean().optional().describe("Без сетки (по умолчанию true)"),
     tokens: z.array(z.string()).optional().describe("Имена актёров, чьи токены поставить на сцену"),
-    activate: z.boolean().optional(),
     notes: z.string().optional().describe("Текст в журнал, привязанный к сцене"),
-    ...imageArgs,
+    ...subfolderArg,
   },
-  wrap(async ({ subfolder, overwriteImage, ...a }) => {
-    const img = await ensureUploaded(a.image, "scene", subfolder ?? a.folder, overwriteImage);
-    const r = await call("createScene", { ...a, image: img.path }, 60000);
+  wrap(async ({ subfolder, ...a }) => {
+    const img = await ensureUploaded(a.image, "scene", subfolder ?? a.folder, false);
+    const r = await call("createScene", { ...a, activate: false, image: img.path }, 60000);
     return { ...r, image: img };
   }));
 
+server.tool("foundry_activate_scene",
+  "Активировать сцену (показать игрокам) по имени или id.",
+  { scene: z.string().describe("Имя или id сцены") },
+  wrap((a) => call("eval", {
+    code: `const k = ${JSON.stringify(a.scene)};
+      const s = game.scenes.get(k) ?? game.scenes.getName(k);
+      if (!s) throw new Error("Сцена не найдена: " + k);
+      await s.activate(); return { id: s.id, name: s.name, active: s.active };`,
+  })));
+
 server.tool("foundry_upload",
-  "Загрузить локальную картинку на сервер Foundry (через браузер GM) в папку по типу: " +
-  "<uploadRoot>/<папка типа>/<subfolder>/. Возвращает путь в Data. " +
-  "Тот же файл повторно не грузится; другой файл с тем же именем сохраняется как name-2.",
+  "Загрузить локальную картинку на сервер Foundry в папку по типу: <uploadRoot>/<папка типа>/<subfolder>/. " +
+  "Возвращает путь в Data. Ничего не перезаписывает: тот же файл переиспользуется, другой с тем же именем сохраняется как name-2.",
   {
     image: z.string().describe("Локальный путь (абсолютный или относительно localImagesRoot)"),
     type: z.string().describe("Тип: npc, character, scene или любой другой (папка — из typeDirs в конфиге, иначе = имя типа)"),
     subfolder: z.string().optional(),
-    overwrite: z.boolean().optional(),
   },
   wrap(async (a) => {
     if (!toLocalPath(a.image)) throw new Error(`Не локальный файл: ${a.image}`);
-    return ensureUploaded(a.image, a.type, a.subfolder, !!a.overwrite);
+    return ensureUploaded(a.image, a.type, a.subfolder, false);
   }));
 
 server.tool("foundry_eval", "Выполнить произвольный JS в клиенте GM (async; результат через return). Для нестандартных случаев.",

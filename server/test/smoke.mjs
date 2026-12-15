@@ -44,7 +44,8 @@ await new Promise((res) => ws.on("open", res));
 ws.send(JSON.stringify({ type: "hello", world: "W", system: "blades-in-the-dark", actorTypes: ["character", "npc"] }));
 ws.on("message", (raw) => {
   const m = JSON.parse(raw); seen.push(m);
-  const result = m.action === "upload" ? { path: `${m.params.dir}/${m.params.name}`, uploaded: true } : { echo: m.action };
+  const result = m.action === "upload" ? { path: `${m.params.dir}/${m.params.name}`, uploaded: true }
+    : m.action === "list" ? [{ name: "Old" }] : { echo: m.action };
   ws.send(JSON.stringify({ id: m.id, ok: true, result }));
 });
 await new Promise((res) => setTimeout(res, 100));
@@ -66,7 +67,7 @@ check(last("upload").params.dir === "assets/claude/characters/a_.._b", `type dir
 
 let n = seen.length;
 await callT("foundry_create_npc", { name: "Z", image: "icons/svg/mystery-man.svg" });
-check(seen.length === n + 1 && seen.at(-1).params.image === "icons/svg/mystery-man.svg", "Foundry path used as-is, no upload");
+check(!seen.slice(n).some((m) => m.action === "upload") && seen.at(-1).params.image === "icons/svg/mystery-man.svg", "Foundry path used as-is, no upload");
 
 r = await callT("foundry_create_npc", { name: "W", image: "/nope/missing.png" });
 check(r.err && r.body.includes("не найден"), "missing absolute file is an error");
@@ -77,6 +78,21 @@ check(last("upload").params.dir === "assets/claude/backdrops" && last("createSce
 
 await callT("foundry_upload", { image: "Леди 2.5/a b.png", type: "item", subfolder: "Лут" });
 check(last("upload").params.dir === "assets/claude/item/Лут", "unknown type → folder named after type");
+
+// Split tools: create never touches an existing actor or overwrites; update/activate are separate.
+n = seen.length;
+r = await callT("foundry_create_npc", { name: "Old", image: "icons/a.svg" });
+check(r.err && r.body.includes("foundry_update_npc") && !seen.slice(n).some((m) => m.action === "createNpc"),
+  "create_npc refuses an existing actor");
+check(last("createNpc").params.update === false && last("upload").params.overwrite !== true, "create_npc: update=false, no overwrite");
+r = await callT("foundry_update_npc", { name: "Nope", image: "icons/a.svg" });
+check(r.err && r.body.includes("foundry_create_npc"), "update_npc refuses a missing actor");
+await callT("foundry_update_npc", { name: "Old", image: "Леди 2.5/a b.png", overwriteImage: true });
+check(last("createNpc").params.update === true && last("createNpc").params.name === "Old" && last("upload").params.overwrite === true,
+  "update_npc: update=true, overwriteImage passed to upload");
+check(last("createScene").params.activate === false, "create_scene never activates");
+await callT("foundry_activate_scene", { scene: "S" });
+check(last("eval").params.code.includes('"S"') && last("eval").params.code.includes("activate()"), "activate_scene evals activate");
 
 // Config edits apply without restart; a broken file keeps the last good config.
 await new Promise((res) => setTimeout(res, 20)); // distinct mtime

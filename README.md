@@ -31,7 +31,7 @@ There are two delivery modes, tried in this order:
 1. **SSH copy**, used when the `ssh` section of the config is filled in. Images already sit on the Foundry machine through the sync, so the server runs `cp` over SSH from the synced copy into the right folder. Nothing goes over the network. Key authentication must work without a password (`BatchMode`).
 2. **Upload through the GM browser**, the fallback. It's used when SSH isn't configured, the file hasn't synced yet, or SSH failed. The response says which mode was used (`via`) and, when it fell back, why (`sshFallback`).
 
-Both modes use the same rule. If a file with the same name and the same content is already in the folder, it's reused. A different file with the same name is saved as `name-2.png`. `overwriteImage=true` overwrites instead.
+Both modes use the same rule. If a file with the same name and the same content is already in the folder, it's reused. A different file with the same name is saved as `name-2.png`. Only `foundry_update_npc` with `overwriteImage=true` overwrites instead.
 
 ## Installation
 
@@ -80,10 +80,14 @@ The address of the MCP server for the module is set in Foundry itself: Configure
 - `foundry_status`: connection, world, system, actor types, config
 - `foundry_list`: actors, scenes, journals
 - `foundry_browse`: list files in a Data folder (defaults to `uploadRoot`)
-- `foundry_create_npc`: create an actor whose portrait and token use the same image. The image goes into the folder for the actor's type. `update=true` updates an existing actor.
-- `foundry_create_scene`: create a scene sized to its image, optionally with tokens and a journal note. The image goes into the scene folder.
-- `foundry_upload`: put a local image into the folder for a given type, without creating a document
+- `foundry_create_npc`: create a new actor whose portrait and token use the same image. The image goes into the folder for the actor's type. Fails if an actor with that name exists; never overwrites files.
+- `foundry_update_npc`: update an existing actor (image, description, folder). `overwriteImage=true` overwrites the image file.
+- `foundry_create_scene`: create a scene sized to its image, optionally with tokens and a journal note. The image goes into the scene folder. Never activates the scene or overwrites files.
+- `foundry_activate_scene`: activate a scene (show it to players) by name or id
+- `foundry_upload`: put a local image into the folder for a given type, without creating a document; never overwrites
 - `foundry_eval`: run arbitrary JS in the GM client
+
+Tools are split by risk so they can be auto-approved by name. Only adding things: `foundry_create_npc`, `foundry_create_scene`, `foundry_upload` (plus the read-only `foundry_status`, `foundry_list`, `foundry_browse`). Changing existing data: `foundry_update_npc`, `foundry_activate_scene`, `foundry_eval`.
 
 ## Test without Foundry
 
