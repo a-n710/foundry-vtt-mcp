@@ -12,9 +12,13 @@ const DEFAULTS = {
   port: 7777,
   localImagesRoot: "",
   uploadRoot: "claude",
-  typeDirs: { npc: "npc", character: "characters", scene: "scenes" },
+  typeDirs: { npc: "npc", character: "characters", scene: "scenes", music: "music" },
   ssh: { host: "", syncRoot: "", dataRoot: "" },
   npc: { actorType: "npc", descriptionField: "system.description" },
+  // localRoot: music folder on this machine; syncRoot: its synced copy on the Foundry machine (optional,
+  // without it local tracks go through the browser); playlist: where single tracks go;
+  // audioRoots: Data folders foundry_find_audio searches (default: first folder of uploadRoot).
+  music: { localRoot: "", syncRoot: "", playlist: "Claude", audioRoots: [] },
 };
 
 const home = (p) => (p?.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p || "");
@@ -26,6 +30,7 @@ function normalize(raw) {
     typeDirs: { ...DEFAULTS.typeDirs, ...raw.typeDirs },
     ssh: { ...DEFAULTS.ssh, ...raw.ssh },
     npc: { ...DEFAULTS.npc, ...raw.npc },
+    music: { ...DEFAULTS.music, ...raw.music },
   };
   c.port = Number(c.port);
   c.localImagesRoot = trim(home(c.localImagesRoot));
@@ -33,6 +38,10 @@ function normalize(raw) {
   c.ssh.syncRoot = trim(c.ssh.syncRoot);
   c.ssh.dataRoot = trim(c.ssh.dataRoot);
   c.ssh.enabled = !!(c.ssh.host && c.ssh.syncRoot && c.ssh.dataRoot);
+  c.music.localRoot = trim(home(c.music.localRoot));
+  c.music.syncRoot = trim(c.music.syncRoot);
+  c.music.audioRoots = (c.music.audioRoots?.length ? c.music.audioRoots : [c.uploadRoot.split("/")[0] || "."])
+    .map((r) => r.replace(/^\/+|\/+$/g, ""));
   return c;
 }
 

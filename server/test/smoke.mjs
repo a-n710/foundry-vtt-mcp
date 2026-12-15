@@ -116,6 +116,30 @@ check(last("removeTokens").params.actor === "Old", "remove_tokens by actor forwa
 await callT("foundry_scene_info", {});
 check(!!last("sceneInfo"), "scene_info forwarded");
 await callT("foundry_activate_scene", { scene: "S" });
+
+// Music.
+fs.writeFileSync(path.join(tmp, "song.mp3"), Buffer.from([4, 5, 6]));
+await callT("foundry_play_music", { source: path.join(tmp, "song.mp3"), volume: 0.4 });
+check(last("upload").params.dir === "assets/claude/music" && last("playMusic").params.path === "assets/claude/music/song.mp3"
+  && last("playMusic").params.playlist === "Claude" && last("playMusic").params.volume === 0.4, "play_music: local track uploaded to music folder, default playlist");
+await callT("foundry_play_music", { source: "https://x.org/a.ogg", playlist: "Бой" });
+check(last("playMusic").params.path === "https://x.org/a.ogg" && last("playMusic").params.playlist === "Бой", "play_music: URL as is");
+r = await callT("foundry_play_music", {});
+check(r.err, "play_music needs playlist or source");
+await new Promise((res) => setTimeout(res, 20));
+writeCfg({ music: { localRoot: tmp, playlist: "Фон" } });
+await callT("foundry_add_music", { playlist: "Фон", tracks: [{ source: "song.mp3" }, { source: "assets/x.mp3", name: "X" }] });
+check(last("addMusic").params.tracks[0].path === "assets/claude/music/song.mp3" && last("addMusic").params.tracks[1].path === "assets/x.mp3",
+  "add_music: relative to music.localRoot uploaded, Data path as is");
+await callT("foundry_find_audio", { query: "peaky" });
+check(last("findAudio").params.roots.join() === "assets", "find_audio: default roots from uploadRoot");
+r = await callT("foundry_stop_music", { sound: "x" });
+check(r.err && !seen.some((m) => m.action === "stopMusic"), "stop_music: sound needs playlist");
+await callT("foundry_music_volume", { volume: 0.2, duration: 3 });
+check(last("musicVolume").params.duration === 3, "music_volume forwarded");
+await callT("foundry_set_scene_music", { playlist: "Бой" });
+check(last("setSceneMusic").params.playlist === "Бой", "set_scene_music forwarded");
+writeCfg();
 check(last("eval").params.code.includes('"S"') && last("eval").params.code.includes("activate()"), "activate_scene evals activate");
 
 // Config edits apply without restart; a broken file keeps the last good config.

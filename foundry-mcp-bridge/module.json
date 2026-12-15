@@ -2,7 +2,7 @@
   "id": "foundry-mcp-bridge",
   "title": "MCP Bridge",
   "description": "Executes commands from a local MCP server (Claude) in the GM client.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "compatibility": { "minimum": "13", "verified": "14" },
   "esmodules": ["bridge.js"]
 }

@@ -120,6 +120,63 @@ function pickIds(collection, ids = [], what) {
   return ids;
 }
 
+// ---- Music ----
+// Volumes come in and go out as the 0..1 slider value of Foundry's UI; documents store the linear gain.
+const AH = () => foundry.audio?.AudioHelper;
+const toGain = (x) => AH()?.inputToVolume?.(x) ?? x;
+const toSlider = (v) => Math.round((AH()?.volumeToInput?.(v) ?? v) * 100) / 100;
+const MODES = { disabled: -1, sequential: 0, shuffle: 1, simultaneous: 2 };
+const modeName = (m) => Object.keys(MODES).find((k) => MODES[k] === m) ?? String(m);
+
+// Values for a smooth change from → to over `duration` s at `rate` steps a second; ends exactly on `to`.
+function volumeSteps(from, to, duration = 0, rate = 5) {
+  const n = Math.max(1, Math.round(duration * rate));
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? to : from + ((to - from) * (i + 1)) / n));
+}
+
+// Track title from a path or URL: last segment, decoded, without extension.
+const trackName = (p) => baseName(p.split(/[?#]/)[0]).replace(/\.[^.]+$/, "");
+
+function findPlaylist(key) {
+  const p = game.playlists.get(key) ?? game.playlists.getName(key);
+  if (!p) throw new Error(`Плейлист не найден: ${key}`);
+  return p;
+}
+
+async function getPlaylist(name, mode = "disabled") {
+  return game.playlists.get(name) ?? game.playlists.getName(name)
+    ?? (await Playlist.create({ name, mode: MODES[mode] ?? MODES.disabled }));
+}
+
+function findSound(playlist, key) {
+  const k = String(key).toLowerCase();
+  const s = playlist.sounds.get(key) ?? playlist.sounds.find((x) => x.name === key || x.path === key)
+    ?? playlist.sounds.find((x) => x.name.toLowerCase().includes(k));
+  if (!s) throw new Error(`В плейлисте «${playlist.name}» нет трека «${key}»`);
+  return s;
+}
+
+// The playlist's sound with this path, or a new one.
+async function soundFor(playlist, path, name) {
+  const s = playlist.sounds.find((x) => x.path === path);
+  if (s) return { sound: s, reused: true };
+  const [made] = await playlist.createEmbeddedDocuments("PlaylistSound", [{ name: name || trackName(path), path, volume: toGain(0.5) }]);
+  return { sound: made, reused: false };
+}
+
+const soundInfo = (s) => ({ id: s.id, name: s.name, path: s.path, playing: s.playing, volume: toSlider(s.volume), repeat: s.repeat });
+const playingSounds = () => game.playlists.contents.flatMap((p) => p.sounds.contents.filter((s) => s.playing));
+
+async function fadeVolume(sounds, volume, duration) {
+  const target = toGain(volume);
+  const from = sounds.map((s) => s.volume);
+  const steps = volumeSteps(0, 1, duration);
+  for (const [i, t] of steps.entries()) {
+    await Promise.all(sounds.map((s, j) => s.update({ volume: from[j] + (target - from[j]) * t })));
+    if (i < steps.length - 1) await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 // "#rrggbb" → hue 0..1, as Scene environment.base.hue expects.
 function hexHue(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -150,7 +207,12 @@ async function sameFile(src, bytes) {
 
 const FP = () => foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
 
-const MIME = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml", avif: "image/avif" };
+const MIME = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml", avif: "image/avif",
+  mp3: "audio/mpeg", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", wav: "audio/wav", m4a: "audio/mp4",
+  flac: "audio/flac", webm: "audio/webm",
+};
+const AUDIO_EXT = ["mp3", "ogg", "oga", "opus", "wav", "m4a", "flac", "webm"];
 const baseName = (p) => decodeURIComponentSafe(p.split("/").pop()).normalize("NFC");
 
 // Create every missing segment of a Data-relative directory.
@@ -195,7 +257,9 @@ const ACTIONS = {
     return { id: actor.id, name: actor.name, type: actor.type, updated: !!existing };
   },
 
-  async createScene({ name, image, folder, gridSize = 100, gridless = true, tokens = [], lights = [], darkness, activate, notes }) {
+  async createScene({ name, image, folder, gridSize = 100, gridless = true, tokens = [], lights = [], darkness, activate, notes, playlist, sound }) {
+    const pl = playlist ? findPlaylist(playlist) : null; // fail before creating anything
+    const ps = pl && sound ? findSound(pl, sound) : null;
     const { width, height } = await imageSize(image);
     const f = await getFolder(folder, "Scene");
     const data = {
@@ -205,6 +269,7 @@ const ACTIONS = {
       tokenVision: false,
     };
     if (darkness != null) data.environment = { darknessLevel: darkness };
+    if (pl) Object.assign(data, { playlist: pl.id, playlistSound: ps?.id ?? null });
     if (f) data.folder = f.id;
     const scene = await Scene.create(data);
 
@@ -312,6 +377,125 @@ const ACTIONS = {
     } else del = pickIds(scene.tokens, ids, "Токен");
     if (del.length) await scene.deleteEmbeddedDocuments("Token", del);
     return { scene: scene.name, removed: del.length };
+  },
+
+  async musicStatus() {
+    const sc = canvas?.scene;
+    return {
+      playlists: game.playlists.contents.map((p) => ({
+        id: p.id, name: p.name, mode: modeName(p.mode), playing: p.playing, fade: p.fade ? p.fade / 1000 : 0,
+        sounds: p.sounds.contents.map(soundInfo),
+      })),
+      playing: playingSounds().map((s) => ({ playlist: s.parent.name, ...soundInfo(s) })),
+      scene: sc ? { name: sc.name, playlist: sc.playlist?.name ?? null, sound: sc.playlistSound?.name ?? null } : null,
+    };
+  },
+
+  // Audio files under the given Data folders whose name contains `query`.
+  async findAudio({ query = "", roots = [], depth = 5, limit = 50 }) {
+    const q = query.normalize("NFC").toLowerCase();
+    const found = [];
+    let queue = roots.map((r) => [r, 0]), browsed = 0;
+    while (queue.length && found.length < limit && browsed < 300) {
+      const [dir, d] = queue.shift();
+      browsed++;
+      const r = await FP().browse("data", dir).catch(() => null);
+      if (!r) continue;
+      for (const f of r.files) {
+        const name = baseName(f);
+        const ext = name.split(".").pop().toLowerCase();
+        if (AUDIO_EXT.includes(ext) && name.toLowerCase().includes(q)) {
+          found.push({ name, path: `${dir}/${name}` });
+          if (found.length >= limit) break;
+        }
+      }
+      if (d < depth) queue.push(...r.dirs.map((x) => [`${dir}/${baseName(x)}`, d + 1]));
+    }
+    return { query, found, truncated: found.length >= limit };
+  },
+
+  async addMusic({ playlist, tracks, mode }) {
+    const pl = await getPlaylist(playlist, mode);
+    const added = [];
+    for (const t of tracks) {
+      const { sound, reused } = await soundFor(pl, t.path, t.name);
+      added.push({ ...soundInfo(sound), reused });
+    }
+    return { playlist: pl.name, mode: modeName(pl.mode), tracks: added };
+  },
+
+  // A track by path (added to `playlist` if needed), a track of a playlist, or a whole playlist.
+  async playMusic({ playlist, sound, path, name, volume, fade, repeat, stopOthers = true }) {
+    let pl, s = null;
+    if (path) { pl = await getPlaylist(playlist); s = (await soundFor(pl, path, name)).sound; }
+    else { pl = findPlaylist(playlist); if (sound) s = findSound(pl, sound); }
+    const targets = s ? [s] : pl.sounds.contents;
+
+    const upd = {};
+    if (volume != null) upd.volume = toGain(volume);
+    if (fade != null) upd.fade = fade * 1000;
+    if (repeat != null && s) upd.repeat = repeat;
+    if (Object.keys(upd).length) await Promise.all(targets.map((x) => x.update(upd)));
+
+    if (stopOthers) {
+      for (const x of playingSounds()) {
+        if (x.parent === pl && (!s || x === s)) continue;
+        if (fade != null) await x.update({ fade: fade * 1000 });
+        await x.parent.stopSound(x);
+      }
+    }
+    if (s) await pl.playSound(s); else await pl.playAll();
+    return { playlist: pl.name, playing: s ? soundInfo(s) : pl.sounds.contents.filter((x) => x.playing).map(soundInfo) };
+  },
+
+  async stopMusic({ playlist, sound, fade }) {
+    const pl = playlist ? findPlaylist(playlist) : null;
+    const targets = pl && sound ? [findSound(pl, sound)]
+      : playingSounds().filter((x) => !pl || x.parent === pl);
+    for (const x of targets) {
+      if (fade != null) await x.update({ fade: fade * 1000 });
+      await x.parent.stopSound(x);
+    }
+    return { stopped: targets.map((x) => `${x.parent.name}: ${x.name}`) };
+  },
+
+  async musicNext({ playlist }) {
+    let pl;
+    if (playlist) pl = findPlaylist(playlist);
+    else {
+      const on = game.playlists.contents.filter((p) => p.playing);
+      if (on.length !== 1) throw new Error(on.length ? `Играет несколько плейлистов: ${on.map((p) => p.name).join(", ")} — укажи playlist` : "Ничего не играет");
+      pl = on[0];
+    }
+    await pl.playNext();
+    return { playlist: pl.name, playing: pl.sounds.contents.filter((x) => x.playing).map(soundInfo) };
+  },
+
+  // Volume of a track, of every track of a playlist, or of everything playing; smooth over `duration` s.
+  async musicVolume({ playlist, sound, volume, duration = 0 }) {
+    const pl = playlist ? findPlaylist(playlist) : null;
+    const sounds = pl ? (sound ? [findSound(pl, sound)] : pl.sounds.contents) : playingSounds();
+    if (!sounds.length) throw new Error("Ничего не играет — укажи playlist");
+    await fadeVolume(sounds, volume, duration);
+    return { volume, sounds: sounds.map((s) => `${s.parent.name}: ${s.name}`) };
+  },
+
+  async setPlaylist({ playlist, mode, fade }) {
+    const pl = findPlaylist(playlist);
+    const upd = {};
+    if (mode) upd.mode = MODES[mode];
+    if (fade != null) upd.fade = fade * 1000;
+    await pl.update(upd);
+    return { playlist: pl.name, mode: modeName(pl.mode), fade: pl.fade ? pl.fade / 1000 : 0 };
+  },
+
+  // Music Foundry starts when the scene is activated; empty playlist unbinds.
+  async setSceneMusic({ scene: key, playlist, sound }) {
+    const scene = findScene(key);
+    const pl = playlist ? findPlaylist(playlist) : null;
+    const s = pl && sound ? findSound(pl, sound) : null;
+    await scene.update({ playlist: pl?.id ?? null, playlistSound: s?.id ?? null });
+    return { scene: scene.name, playlist: pl?.name ?? null, sound: s?.name ?? null };
   },
 
   async setAtmosphere({ scene: key, darkness, weather, tint, transition }) {

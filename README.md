@@ -55,7 +55,8 @@ The server re-reads the file whenever it changes, so edits apply without restart
   "uploadRoot": "claude",
   "typeDirs": { "npc": "npc", "character": "characters", "scene": "scenes" },
   "ssh": { "host": "user@foundry-host", "syncRoot": "/home/user/sync/Images", "dataRoot": "/home/user/foundrydata/Data" },
-  "npc": { "actorType": "npc", "descriptionField": "system.description" }
+  "npc": { "actorType": "npc", "descriptionField": "system.description" },
+  "music": { "localRoot": "~/…/Music", "syncRoot": "", "playlist": "Claude", "audioRoots": [] }
 }
 ```
 
@@ -70,6 +71,10 @@ The server re-reads the file whenever it changes, so edits apply without restart
 | `ssh.dataRoot` | — | Absolute path to Foundry's `Data` directory on that machine |
 | `npc.actorType` | `npc` | Actor type for NPCs |
 | `npc.descriptionField` | `system.description` | Path of the description field in the actor data |
+| `music.localRoot` | — | Local music folder. Relative track paths are resolved against it. Tracks from it go to `<uploadRoot>/music/` (`typeDirs.music`). |
+| `music.syncRoot` | — | Synced copy of `music.localRoot` on the Foundry machine, for SSH copy. Empty: local tracks go through the GM browser. |
+| `music.playlist` | `Claude` | Playlist for single tracks played by `source`. Created when missing, in "each track on its own" mode. |
+| `music.audioRoots` | first folder of `uploadRoot` | Data folders `foundry_find_audio` searches |
 
 An image path can be absolute (`~/` works too), relative to `localImagesRoot`, or a path in Foundry Data (`icons/...`). A path in Data is used as is, with nothing uploaded.
 
@@ -91,17 +96,30 @@ The address of the MCP server for the module is set in Foundry itself: Configure
 - `foundry_remove_lights`: remove lights by id, or all of them
 - `foundry_remove_tokens`: remove tokens by id, every token of an actor, or all of them. Actors themselves stay.
 - `foundry_activate_scene`: activate a scene (show it to players) by name or id
+- `foundry_music_status`: playlists with their tracks, mode, what is playing and at what volume, the current scene's music
+- `foundry_find_audio`: find audio files in Data by part of the name
+- `foundry_add_music`: add tracks (local file, Data path or direct mp3/ogg URL) to a playlist, creating it if needed; a track with the same path isn't added twice
+- `foundry_play_music`: play a whole playlist, one of its tracks, or any track by `source`; with `volume`, `fade`, `repeat`. Other music stops unless `stopOthers=false`.
+- `foundry_stop_music`: stop a track, a playlist, or everything; optional `fade`
+- `foundry_music_next`: next track of a playlist
+- `foundry_music_volume`: volume of a track, a playlist or everything playing; `duration` changes it smoothly
+- `foundry_set_playlist`: playlist mode (`sequential`, `shuffle`, `simultaneous`, `disabled`) and fade
+- `foundry_set_scene_music`: bind a playlist (and optionally a track) to a scene; Foundry starts it when the scene is activated. `foundry_create_scene` takes `playlist` and `sound` too.
+
+All music goes through Foundry playlists, so every client hears it and the Playlists sidebar shows it. Volumes are the 0..1 value of Foundry's volume slider. YouTube and Spotify aren't supported: Foundry plays only direct audio files.
+
 - `foundry_upload`: put a local image into the folder for a given type, without creating a document; never overwrites
 - `foundry_eval`: run arbitrary JS in the GM client
 
-Tools are split by risk so they can be auto-approved by name. Only adding things: `foundry_create_npc`, `foundry_create_scene`, `foundry_upload`, `foundry_add_lights`, `foundry_place_token` (plus the read-only `foundry_status`, `foundry_list`, `foundry_browse`, `foundry_scene_info`). Changing existing data: `foundry_update_npc`, `foundry_activate_scene`, `foundry_set_atmosphere`, `foundry_remove_lights`, `foundry_remove_tokens`, `foundry_eval`.
+Tools are split by risk so they can be auto-approved by name. Only adding things: `foundry_create_npc`, `foundry_create_scene`, `foundry_upload`, `foundry_add_lights`, `foundry_place_token`, `foundry_add_music` (plus the read-only `foundry_status`, `foundry_list`, `foundry_browse`, `foundry_scene_info`, `foundry_music_status`, `foundry_find_audio`). Changing existing data: `foundry_update_npc`, `foundry_activate_scene`, `foundry_set_atmosphere`, `foundry_remove_lights`, `foundry_remove_tokens`, `foundry_play_music`, `foundry_stop_music`, `foundry_music_next`, `foundry_music_volume`, `foundry_set_playlist`, `foundry_set_scene_music`, `foundry_eval`. Music tools are in the second group because players hear the result at once.
 
 ## Test without Foundry
 
-`cd server && npm test` runs three tests:
+`cd server && npm test` runs four tests:
 
 - the MCP server with a mock module;
-- the module's upload logic with a stubbed FilePicker;
+- the module's upload, light, token and scene logic with a stubbed FilePicker and scene;
+- the module's music actions with stub playlists;
 - SSH mode with an `ssh` stub that runs commands locally.
 
 ## Security

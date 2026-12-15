@@ -15,5 +15,11 @@
   "npc": {
     "actorType": "npc",
     "descriptionField": "system.description"
+  },
+  "music": {
+    "localRoot": "~/path/to/Music",
+    "syncRoot": "",
+    "playlist": "Claude",
+    "audioRoots": []
   }
 }

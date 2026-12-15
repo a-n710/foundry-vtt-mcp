@@ -40,6 +40,7 @@ MCP-сервер (`server/`) + модуль Foundry (`foundry-mcp-bridge/`): п�
 - [ ] `foundry_add_lights` на существующей сцене.
 - [ ] `foundry_place_token`: низ картинки токена ровно на нижнем краю сцены (портрет, широкая картинка, токен со scale); без `x` встаёт в свободное место.
 - [ ] `foundry_scene_info` показывает свет и токены в тех же долях, что на входе (радиус света сходится с заданным); `foundry_remove_lights` / `foundry_remove_tokens` убирают нужное.
+- [ ] Музыка: «включи Peaky Blinders» (`foundry_find_audio` → `foundry_play_music`), прямая ссылка, трек из локальной папки (задать `music.localRoot`), `fade` при старте/остановке, плавная `foundry_music_volume`, `shuffle`, следующий трек, привязка плейлиста к сцене и запуск при активации. Проверить `playSound`/`stopSound`/`playNext` в v14 и что громкость 0..1 совпадает с ползунком.
 - [ ] `foundry_set_atmosphere`: темнота с `transition` плавно меняется, погода из списка `CONFIG.weatherEffects` включается и убирается, оттенок виден (`environment.base.hue/intensity` в v14).
 - [ ] Режим через браузер (временно очистить `ssh.host`): `foundry_upload` создаёт папку и файл (`createDirectory`/`upload` в v14).
 

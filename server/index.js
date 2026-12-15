@@ -72,16 +72,21 @@ const typeDir = (type) => config().typeDirs[type] ?? type;
 const seg = (s) => s.normalize("NFC").replace(/[\\/:*?"<>|]+/g, "_").replace(/^\.+/, "").trim();
 const joinDir = (...parts) => parts.filter(Boolean).flatMap((p) => p.split("/")).filter(Boolean).join("/");
 
+// Local folder and its synced copy on the Foundry machine, for images or music.
+const roots = (cfg, kind = "image") => kind === "music"
+  ? { local: cfg.music.localRoot, sync: cfg.music.syncRoot, label: "music.localRoot" }
+  : { local: cfg.localImagesRoot, sync: cfg.ssh.syncRoot, label: "localImagesRoot" };
+
 // A local file for the argument, or null if it is a Foundry Data path / URL.
-// Absolute or ~/ paths must exist; relative ones are local only if they exist under localImagesRoot.
-function toLocalPath(p) {
+// Absolute or ~/ paths must exist; relative ones are local only if they exist under the kind's local root.
+function toLocalPath(p, kind = "image") {
   if (!p || /^https?:\/\//.test(p)) return null;
   if (p.startsWith("~/")) p = path.join(os.homedir(), p.slice(2));
   if (path.isAbsolute(p)) {
     if (!existsSync(p)) throw new Error(`Локальный файл не найден: ${p}`);
     return p;
   }
-  const root = config().localImagesRoot;
+  const root = roots(config(), kind).local;
   const abs = root ? path.join(root, p) : null;
   return abs && existsSync(abs) ? abs : null;
 }
@@ -126,11 +131,12 @@ function ssh(host, args, input, timeout = 30000) {
   });
 }
 
-async function copyViaSsh(cfg, local, dir, name, overwrite) {
-  const root = cfg.localImagesRoot;
+async function copyViaSsh(cfg, local, dir, name, overwrite, kind = "image") {
+  const { local: root, sync, label } = roots(cfg, kind);
+  if (!sync) return { skip: `не задан syncRoot для ${label}` };
   const rel = root ? path.relative(root, local) : "..";
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return { skip: "файл вне localImagesRoot" };
-  const remote = `${cfg.ssh.syncRoot}/${rel.split(path.sep).join("/")}`;
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return { skip: `файл вне ${label}` };
+  const remote = `${sync}/${rel.split(path.sep).join("/")}`;
   const src = remote.normalize("NFC");
   const r = await ssh(cfg.ssh.host,
     [src, `${cfg.ssh.dataRoot}/${dir}`, name, overwrite ? "1" : "0", remote.normalize("NFD")], REMOTE_COPY);
@@ -142,15 +148,15 @@ async function copyViaSsh(cfg, local, dir, name, overwrite) {
 
 // Local file → put into the type folder (SSH copy if configured, else browser upload) and
 // return its Data path; Foundry path → as is.
-async function ensureUploaded(image, type, subfolder, overwrite = false) {
-  const local = toLocalPath(image);
+async function ensureUploaded(image, type, subfolder, overwrite = false, kind = "image") {
+  const local = toLocalPath(image, kind);
   if (!local) return { path: image, uploaded: false };
   const cfg = config();
   const dir = joinDir(cfg.uploadRoot, typeDir(type), subfolder && seg(subfolder));
   const name = seg(path.basename(local));
   let sshNote;
-  if (cfg.ssh.enabled) {
-    const r = await copyViaSsh(cfg, local, dir, name, overwrite).catch((e) => ({ skip: `ssh: ${e.message}` }));
+  if (cfg.ssh.host && cfg.ssh.dataRoot) {
+    const r = await copyViaSsh(cfg, local, dir, name, overwrite, kind).catch((e) => ({ skip: `ssh: ${e.message}` }));
     if (r.path) return r;
     sshNote = r.skip;
     log("ssh copy skipped:", sshNote);
@@ -187,7 +193,10 @@ server.tool("foundry_browse", "Посмотреть файлы в папке Fou
 //   safe (only add things): foundry_create_npc, foundry_create_scene, foundry_upload,
 //                           foundry_add_lights, foundry_place_token
 //   changes existing data:  foundry_update_npc (may overwrite the image file), foundry_activate_scene,
-//                           foundry_set_atmosphere, foundry_remove_lights, foundry_remove_tokens
+//                           foundry_set_atmosphere, foundry_remove_lights, foundry_remove_tokens,
+//                           foundry_play_music, foundry_stop_music, foundry_music_next, foundry_music_volume,
+//                           foundry_set_playlist, foundry_set_scene_music
+//   read-only also: foundry_scene_info, foundry_music_status, foundry_find_audio; adds also: foundry_add_music
 const subfolderArg = { subfolder: z.string().optional().describe("Подпапка внутри папки типа; по умолчанию = folder") };
 const npcArgs = {
   name: z.string(),
@@ -258,6 +267,8 @@ server.tool("foundry_create_scene",
     notes: z.string().optional().describe("Текст в журнал, привязанный к сцене"),
     lights: z.array(lightArg).optional().describe("Источники света на сцене"),
     darkness: z.number().min(0).max(1).optional().describe("Темнота сцены: 0 — день, 1 — ночь; без света источники почти не видны"),
+    playlist: z.string().optional().describe("Плейлист, который Foundry включит при активации сцены"),
+    sound: z.string().optional().describe("Конкретный трек этого плейлиста"),
     ...subfolderArg,
   },
   wrap(async ({ subfolder, ...a }) => {
@@ -338,6 +349,104 @@ server.tool("foundry_set_atmosphere",
     if (a.darkness == null && a.weather == null && !a.tint) throw new Error("Нечего менять: передай darkness, weather или tint");
     return call("setAtmosphere", a);
   }));
+
+// ---- Music: everything goes through Foundry playlists, so all clients hear it. ----
+// Track source: local file (music.localRoot or absolute) → uploaded to <uploadRoot>/music; URL or Data path → as is.
+async function audioPath(source) {
+  const r = await ensureUploaded(source, "music", undefined, false, "music");
+  return r.path;
+}
+const volumeArg = z.number().min(0).max(1).describe("Громкость 0..1, как ползунок Foundry");
+const fadeArg = z.number().min(0).max(30).describe("Плавное появление/затухание, секунды");
+const sourceArg = z.string().describe(
+  "Трек: локальный файл (абсолютный путь или относительно music.localRoot) — загрузится на сервер; путь в Foundry Data; или прямой URL на mp3/ogg");
+
+server.tool("foundry_music_status",
+  "Плейлисты Foundry с треками (режим, что играет, громкость 0..1) и музыка текущей сцены.",
+  {}, wrap(() => call("musicStatus")));
+
+server.tool("foundry_find_audio",
+  "Найти аудиофайлы в Foundry Data по части имени (в папках music.audioRoots из конфига или в указанных).",
+  {
+    query: z.string().optional().describe("Часть имени файла; пусто — все"),
+    roots: z.array(z.string()).optional().describe("Папки в Data, где искать"),
+  },
+  wrap((a) => call("findAudio", { query: a.query ?? "", roots: a.roots ?? config().music.audioRoots }, 60000)));
+
+server.tool("foundry_add_music",
+  "Добавить треки в плейлист (создаст его, если нет). Трек с тем же путём не дублируется. Ничего не включает.",
+  {
+    playlist: z.string().describe("Имя плейлиста"),
+    tracks: z.array(z.object({ source: sourceArg, name: z.string().optional().describe("Название трека; по умолчанию из имени файла") })).min(1),
+    mode: z.enum(["sequential", "shuffle", "simultaneous", "disabled"]).optional()
+      .describe("Режим, если плейлист создаётся: подряд, вперемешку, все сразу (эмбиент), каждый трек отдельно (по умолчанию)"),
+  },
+  wrap(async (a) => {
+    const tracks = [];
+    for (const t of a.tracks) tracks.push({ path: await audioPath(t.source), name: t.name });
+    return call("addMusic", { playlist: a.playlist, mode: a.mode, tracks }, 60000);
+  }));
+
+server.tool("foundry_play_music",
+  "Включить музыку у всех: плейлист целиком (в его режиме), трек плейлиста (playlist + sound) или любой трек по source " +
+  "(добавится в playlist, по умолчанию music.playlist из конфига). По умолчанию остальная музыка останавливается.",
+  {
+    playlist: z.string().optional().describe("Имя или id плейлиста"),
+    sound: z.string().optional().describe("Трек плейлиста: имя, часть имени или id"),
+    source: sourceArg.optional(),
+    volume: volumeArg.optional(),
+    fade: fadeArg.optional(),
+    repeat: z.boolean().optional().describe("Повторять трек"),
+    stopOthers: z.boolean().optional().describe("Остановить остальную музыку (по умолчанию true)"),
+  },
+  wrap(async ({ source, ...a }) => {
+    if (!a.playlist && !source) throw new Error("Укажи playlist или source");
+    if (source && a.sound) throw new Error("Укажи либо sound, либо source");
+    const p = source ? { path: await audioPath(source), playlist: a.playlist || config().music.playlist } : {};
+    return call("playMusic", { ...a, ...p }, 60000);
+  }));
+
+server.tool("foundry_stop_music",
+  "Остановить музыку: трек (playlist + sound), плейлист или всё, что играет (без аргументов).",
+  { playlist: z.string().optional(), sound: z.string().optional(), fade: fadeArg.optional() },
+  wrap((a) => {
+    if (a.sound && !a.playlist) throw new Error("Для sound укажи playlist");
+    return call("stopMusic", a);
+  }));
+
+server.tool("foundry_music_next",
+  "Следующий трек плейлиста (по умолчанию — того, что сейчас играет).",
+  { playlist: z.string().optional() },
+  wrap((a) => call("musicNext", a)));
+
+server.tool("foundry_music_volume",
+  "Громкость трека, всех треков плейлиста или всего, что играет; duration — плавно за столько секунд.",
+  {
+    playlist: z.string().optional(), sound: z.string().optional(), volume: volumeArg,
+    duration: z.number().min(0).max(20).optional().describe("Плавное изменение, секунды"),
+  },
+  wrap((a) => {
+    if (a.sound && !a.playlist) throw new Error("Для sound укажи playlist");
+    return call("musicVolume", a, ((a.duration ?? 0) + 30) * 1000);
+  }));
+
+server.tool("foundry_set_playlist",
+  "Режим плейлиста и затухание при смене треков.",
+  {
+    playlist: z.string(),
+    mode: z.enum(["sequential", "shuffle", "simultaneous", "disabled"]).optional()
+      .describe("Подряд, вперемешку, все сразу (эмбиент), каждый трек отдельно"),
+    fade: fadeArg.optional(),
+  },
+  wrap((a) => {
+    if (!a.mode && a.fade == null) throw new Error("Нечего менять: передай mode или fade");
+    return call("setPlaylist", a);
+  }));
+
+server.tool("foundry_set_scene_music",
+  "Привязать к сцене плейлист (и, необязательно, трек): Foundry включит его при активации сцены. Пустой playlist — отвязать.",
+  { ...sceneArg, playlist: z.string().describe("Имя или id плейлиста; пустая строка — убрать"), sound: z.string().optional() },
+  wrap((a) => call("setSceneMusic", a)));
 
 server.tool("foundry_upload",
   "Загрузить локальную картинку на сервер Foundry в папку по типу: <uploadRoot>/<папка типа>/<subfolder>/. " +

@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node index.js",
-    "test": "node test/smoke.mjs && node test/bridge-upload.mjs && node test/ssh-copy.mjs"
+    "test": "node test/smoke.mjs && node test/bridge-upload.mjs && node test/bridge-music.mjs && node test/ssh-copy.mjs"
   },
   "engines": {
     "node": ">=18"
