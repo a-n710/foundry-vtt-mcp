@@ -1,0 +1,98 @@
+# foundry-mcp
+
+Lets Claude Code create NPCs and scenes in Foundry VTT from generated images.
+
+```
+Claude Code ⇄ stdio ⇄ server/index.js ⇄ ws://127.0.0.1:7777 ⇄ foundry-mcp-bridge (GM browser tab) ⇄ Foundry
+```
+
+The module runs in the GM's browser, so the MCP server must run on the same machine as that browser. The Foundry server can be remote.
+
+## Where things run
+
+- Claude and the MCP server run on your machine.
+- Foundry runs on a separate server, which you open over http.
+- **The GM tab must be open in a browser on the same machine as Claude**: the module connects from it to `ws://127.0.0.1:7777`. Open Foundry over http, not https, so the browser doesn't block the connection. A new Chrome may also ask for permission to access the local network: allow it.
+
+## How images reach Foundry
+
+Images go into type-based folders under Foundry Data:
+
+```
+<uploadRoot>/<type folder>/<subfolder>/<file>
+claude/npc/Леди 2.5/Бал — хозяин v2 04.png
+claude/scenes/Леди 2.5/Бальный зал.png
+```
+
+The type folder comes from the actor type, or from `scene` for scenes (see `typeDirs`). The subfolder defaults to the name of the Foundry folder (`folder`), and you can set it explicitly with `subfolder`.
+
+There are two delivery modes, tried in this order:
+
+1. **SSH copy**, used when the `ssh` section of the config is filled in. Images already sit on the Foundry machine through the sync, so the server runs `cp` over SSH from the synced copy into the right folder. Nothing goes over the network. Key authentication must work without a password (`BatchMode`).
+2. **Upload through the GM browser**, the fallback. It's used when SSH isn't configured, the file hasn't synced yet, or SSH failed. The response says which mode was used (`via`) and, when it fell back, why (`sshFallback`).
+
+Both modes use the same rule. If a file with the same name and the same content is already in the folder, it's reused. A different file with the same name is saved as `name-2.png`. `overwriteImage=true` overwrites instead.
+
+## Installation
+
+1. `cd server && npm install`
+2. `cp config.example.json config.json` and fill in the paths (see below).
+3. Copy `foundry-mcp-bridge/` into `Data/modules/` on the Foundry server, then enable the module in your world.
+4. Connect it to Claude Code. This is needed once, and there are no settings in the command:
+   ```
+   claude mcp add foundry --scope user -- node /abs/path/foundry-mcp/server/index.js
+   ```
+5. Open the world as GM. The browser console should show `foundry-mcp-bridge | connected`.
+
+## Configuration: `server/config.json`
+
+The server re-reads the file whenever it changes, so edits apply without restarting Claude. The exception is `port`, which needs a restart. You can check what was picked up with `foundry_status` → `config`: `_file` is the path to the file and `_error` is a parse error. If the file is broken, the last good config is kept. To use a different file, set the `FOUNDRY_MCP_CONFIG` variable.
+
+```json
+{
+  "port": 7777,
+  "localImagesRoot": "~/…/Images",
+  "uploadRoot": "claude",
+  "typeDirs": { "npc": "npc", "character": "characters", "scene": "scenes" },
+  "ssh": { "host": "user@foundry-host", "syncRoot": "/home/user/sync/Images", "dataRoot": "/home/user/foundrydata/Data" },
+  "npc": { "actorType": "npc", "descriptionField": "system.description" }
+}
+```
+
+| Key | Default | Purpose |
+|---|---|---|
+| `port` | `7777` | WebSocket port. The module setting has to match it. |
+| `localImagesRoot` | — | Local images folder. Relative paths are resolved against it. `~/` works. |
+| `uploadRoot` | `claude` | Folder in Foundry Data where images are put |
+| `typeDirs` | `npc→npc`, `character→characters`, `scene→scenes` | Type → folder map. It's merged with the defaults. A type not listed gets a folder with its own name. |
+| `ssh.host` | — | `user@host` or a host alias from `~/.ssh/config`. Leave it empty to turn off SSH mode. |
+| `ssh.syncRoot` | — | Path on the Foundry machine where the synced copy of `localImagesRoot` lives |
+| `ssh.dataRoot` | — | Absolute path to Foundry's `Data` directory on that machine |
+| `npc.actorType` | `npc` | Actor type for NPCs |
+| `npc.descriptionField` | `system.description` | Path of the description field in the actor data |
+
+An image path can be absolute (`~/` works too), relative to `localImagesRoot`, or a path in Foundry Data (`icons/...`). A path in Data is used as is, with nothing uploaded.
+
+The address of the MCP server for the module is set in Foundry itself: Configure Settings → MCP Bridge → MCP server URL. The default is `ws://127.0.0.1:7777`.
+
+## Tools
+
+- `foundry_status`: connection, world, system, actor types, config
+- `foundry_list`: actors, scenes, journals
+- `foundry_browse`: list files in a Data folder (defaults to `uploadRoot`)
+- `foundry_create_npc`: create an actor whose portrait and token use the same image. The image goes into the folder for the actor's type. `update=true` updates an existing actor.
+- `foundry_create_scene`: create a scene sized to its image, optionally with tokens and a journal note. The image goes into the scene folder.
+- `foundry_upload`: put a local image into the folder for a given type, without creating a document
+- `foundry_eval`: run arbitrary JS in the GM client
+
+## Test without Foundry
+
+`cd server && npm test` runs three tests:
+
+- the MCP server with a mock module;
+- the module's upload logic with a stubbed FilePicker;
+- SSH mode with an `ssh` stub that runs commands locally.
+
+## Security
+
+The WebSocket listens only on 127.0.0.1, and `foundry_eval` runs any code with GM permissions. There's no authentication: any local process, or any page open in the browser, can connect to the port.

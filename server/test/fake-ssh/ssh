@@ -1,0 +1,4 @@
+#!/bin/sh
+# Test stub: drop ssh options + host, run the remote command locally.
+for a; do last=$a; done
+exec sh -c "$last"

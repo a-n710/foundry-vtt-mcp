@@ -1,0 +1,19 @@
+{
+  "port": 7777,
+  "localImagesRoot": "~/path/to/Images",
+  "uploadRoot": "claude",
+  "typeDirs": {
+    "npc": "npc",
+    "character": "characters",
+    "scene": "scenes"
+  },
+  "ssh": {
+    "host": "user@foundry-host",
+    "syncRoot": "/home/user/sync/Images",
+    "dataRoot": "/home/user/foundrydata/Data"
+  },
+  "npc": {
+    "actorType": "npc",
+    "descriptionField": "system.description"
+  }
+}

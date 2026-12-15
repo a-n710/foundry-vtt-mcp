@@ -1,0 +1,243 @@
+// MCP server <-> Foundry bridge.
+// Claude Code talks to this over stdio; the Foundry module (running in the GM's
+// browser tab) connects here over ws://127.0.0.1:PORT and executes commands.
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { WebSocketServer } from "ws";
+import { z } from "zod";
+import { config } from "./config.js";
+import path from "node:path";
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import { spawn } from "node:child_process";
+
+const PORT = config().port; // the only setting that needs a restart
+
+let sock = null;
+let hello = null;
+let wsError = null;
+let seq = 0;
+const pending = new Map();
+// stdout is the MCP channel: diagnostics go to stderr only.
+const log = (...a) => console.error("[foundry-mcp]", ...a);
+
+function rejectAll(reason) {
+  for (const [id, p] of pending) { pending.delete(id); p.reject(new Error(reason)); }
+}
+
+const wss = new WebSocketServer({ host: "127.0.0.1", port: PORT });
+// E.g. EADDRINUSE when a second Claude session starts this server: keep MCP alive, report via foundry_status.
+wss.on("error", (e) => { wsError = e.message; log("websocket server error:", e.message); });
+wss.on("listening", () => log(`listening on ws://127.0.0.1:${PORT}`));
+wss.on("connection", (ws, req) => {
+  if (sock && sock !== ws) { log("new Foundry client replaces the old one"); sock.close(); rejectAll("Foundry переподключился"); }
+  sock = ws;
+  log("Foundry connected from", req.headers.origin || "?");
+  ws.on("message", (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (msg.type === "hello") { hello = msg; return; }
+    const p = pending.get(msg.id);
+    if (!p) return;
+    pending.delete(msg.id);
+    msg.ok ? p.resolve(msg.result) : p.reject(new Error(msg.error));
+  });
+  ws.on("close", () => {
+    if (sock !== ws) return;
+    sock = null; hello = null;
+    rejectAll("Foundry отключился во время выполнения команды");
+    log("Foundry disconnected");
+  });
+  ws.on("error", (e) => log("socket error:", e.message));
+});
+
+function call(action, params = {}, timeout = 30000) {
+  if (!sock || sock.readyState !== 1) {
+    throw new Error(wsError
+      ? `WebSocket-сервер не запущен (${wsError}). Возможно, порт ${PORT} занят другой сессией Claude.`
+      : "Foundry не подключён: открой мир под GM с включённым модулем foundry-mcp-bridge.");
+  }
+  const id = ++seq;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    sock.send(JSON.stringify({ id, action, params }));
+    setTimeout(() => { if (pending.delete(id)) reject(new Error(`timeout (${action}, ${timeout / 1000}s)`)); }, timeout);
+  });
+}
+
+// Where uploaded images go inside Foundry Data: <uploadRoot>/<dir for type>/<subfolder>/<file>.
+const typeDir = (type) => config().typeDirs[type] ?? type;
+// One safe path segment: no slashes, no "..", NFC (macOS may hand out NFD names for Cyrillic).
+const seg = (s) => s.normalize("NFC").replace(/[\\/:*?"<>|]+/g, "_").replace(/^\.+/, "").trim();
+const joinDir = (...parts) => parts.filter(Boolean).flatMap((p) => p.split("/")).filter(Boolean).join("/");
+
+// A local file for the argument, or null if it is a Foundry Data path / URL.
+// Absolute or ~/ paths must exist; relative ones are local only if they exist under localImagesRoot.
+function toLocalPath(p) {
+  if (!p || /^https?:\/\//.test(p)) return null;
+  if (p.startsWith("~/")) p = path.join(os.homedir(), p.slice(2));
+  if (path.isAbsolute(p)) {
+    if (!existsSync(p)) throw new Error(`Локальный файл не найден: ${p}`);
+    return p;
+  }
+  const root = config().localImagesRoot;
+  const abs = root ? path.join(root, p) : null;
+  return abs && existsSync(abs) ? abs : null;
+}
+
+// Copies <sync copy> → <Data>/<dir>/<name> on the Foundry machine with the same dedupe rule as the
+// browser upload (same bytes → reuse, other bytes → name-2…). Exit 3 = source not synced yet.
+const REMOTE_COPY = `set -e
+src=$1; dir=$2; name=$3; overwrite=$4
+[ -f "$src" ] || exit 3
+mkdir -p "$dir"
+stem=\${name%.*}; ext=; case $name in ?*.*) ext=".\${name##*.}";; esac
+target=$name; i=2
+if [ "$overwrite" != 1 ]; then
+  while [ -e "$dir/$target" ]; do
+    if cmp -s "$src" "$dir/$target"; then echo "REUSED $target"; exit 0; fi
+    target="$stem-$i$ext"; i=$((i+1))
+  done
+fi
+cp "$src" "$dir/$target"
+chmod a+r "$dir/$target" || true
+echo "COPIED $target"
+`;
+const shq = (s) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+function ssh(host, args, input, timeout = 30000) {
+  return new Promise((resolve, reject) => {
+    const p = spawn("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host,
+      `sh -s -- ${args.map(shq).join(" ")}`], { stdio: ["pipe", "pipe", "pipe"] });
+    let out = "", err = "";
+    const t = setTimeout(() => p.kill(), timeout);
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (err += d));
+    p.on("error", (e) => { clearTimeout(t); reject(e); });
+    p.on("close", (code) => { clearTimeout(t); resolve({ code, out: out.trim(), err: err.trim() }); });
+    p.stdin.end(input);
+  });
+}
+
+async function copyViaSsh(cfg, local, dir, name, overwrite) {
+  const root = cfg.localImagesRoot;
+  const rel = root ? path.relative(root, local) : "..";
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return { skip: "файл вне localImagesRoot" };
+  const src = `${cfg.ssh.syncRoot}/${rel.split(path.sep).join("/")}`;
+  const r = await ssh(cfg.ssh.host, [src, `${cfg.ssh.dataRoot}/${dir}`, name, overwrite ? "1" : "0"], REMOTE_COPY);
+  if (r.code === 3) return { skip: `на сервере ещё нет ${src}` };
+  const m = /^(REUSED|COPIED) (.+)$/m.exec(r.out);
+  if (r.code !== 0 || !m) return { skip: `ssh: ${r.err || r.out || `exit ${r.code}`}` };
+  return { path: `${dir}/${m[2]}`, uploaded: m[1] === "COPIED", reused: m[1] === "REUSED", via: "ssh" };
+}
+
+// Local file → put into the type folder (SSH copy if configured, else browser upload) and
+// return its Data path; Foundry path → as is.
+async function ensureUploaded(image, type, subfolder, overwrite = false) {
+  const local = toLocalPath(image);
+  if (!local) return { path: image, uploaded: false };
+  const cfg = config();
+  const dir = joinDir(cfg.uploadRoot, typeDir(type), subfolder && seg(subfolder));
+  const name = seg(path.basename(local));
+  let sshNote;
+  if (cfg.ssh.enabled) {
+    const r = await copyViaSsh(cfg, local, dir, name, overwrite).catch((e) => ({ skip: `ssh: ${e.message}` }));
+    if (r.path) return r;
+    sshNote = r.skip;
+    log("ssh copy skipped:", sshNote);
+  }
+  const data = await fs.readFile(local);
+  const r = await call("upload", { dir, name, data: data.toString("base64"), overwrite }, 120000);
+  return { ...r, via: "browser", ...(sshNote ? { sshFallback: sshNote } : {}) };
+}
+
+const text = (o) => ({ content: [{ type: "text", text: typeof o === "string" ? o : JSON.stringify(o, null, 2) }] });
+const wrap = (fn) => async (args) => {
+  try { return text(await fn(args)); }
+  catch (e) { return { ...text(`Ошибка: ${e.message}`), isError: true }; }
+};
+
+const server = new McpServer({ name: "foundry", version: "0.1.0" });
+
+server.tool("foundry_status", "Подключён ли Foundry, мир, система, типы актёров и текущий config.json (путь к нему — config._file).", {},
+  wrap(async () => ({
+    connected: !!sock, ...(hello || {}),
+    ...(wsError ? { wsError } : {}),
+    config: { ...config(), ...(config().port !== PORT ? { portNote: `порт ${PORT}, смена порта — после перезапуска` } : {}) },
+  })));
+
+server.tool("foundry_list", "Список актёров / сцен / журналов (имя, id, папка).",
+  { kind: z.enum(["Actor", "Scene", "JournalEntry"]), search: z.string().optional() },
+  wrap((a) => call("list", a)));
+
+server.tool("foundry_browse", "Посмотреть файлы в папке Foundry Data. Без path — корень загрузок.",
+  { path: z.string().optional().describe("Путь в Foundry Data, по умолчанию uploadRoot из конфига") },
+  wrap((a) => call("browse", { path: a.path || config().uploadRoot })));
+
+const imageArgs = {
+  subfolder: z.string().optional().describe("Подпапка внутри папки типа; по умолчанию = folder"),
+  overwriteImage: z.boolean().optional().describe("Перезаписать файл с тем же именем, а не сохранить рядом как name-2"),
+};
+
+server.tool("foundry_create_npc",
+  "Создать NPC-актёра: одна картинка = портрет и токен. update=true — обновить существующего с тем же именем.",
+  {
+    name: z.string(),
+    image: z.string().describe("Локальный путь (абсолютный или относительно localImagesRoot) — будет загружен; или путь в Foundry Data"),
+    description: z.string().optional().describe("HTML/текст описания"),
+    folder: z.string().optional().describe("Имя папки актёров (создастся при необходимости)"),
+    actorType: z.string().optional().describe("Тип актёра, по умолчанию npc.actorType из конфига"),
+    descriptionField: z.string().optional().describe("Поле описания, по умолчанию npc.descriptionField из конфига"),
+    update: z.boolean().optional(),
+    ...imageArgs,
+  },
+  wrap(async ({ subfolder, overwriteImage, ...a }) => {
+    const { npc } = config();
+    const actorType = a.actorType || npc.actorType;
+    const img = await ensureUploaded(a.image, actorType, subfolder ?? a.folder, overwriteImage);
+    const r = await call("createNpc", {
+      ...a, image: img.path, actorType, descriptionField: a.descriptionField ?? npc.descriptionField,
+    });
+    return { ...r, image: img };
+  }));
+
+server.tool("foundry_create_scene",
+  "Создать сцену с фоном из картинки (размер берётся из картинки), опционально поставить токены актёров.",
+  {
+    name: z.string(),
+    image: z.string(),
+    folder: z.string().optional(),
+    gridSize: z.number().optional().describe("px на клетку, по умолчанию 100"),
+    gridless: z.boolean().optional().describe("Без сетки (по умолчанию true)"),
+    tokens: z.array(z.string()).optional().describe("Имена актёров, чьи токены поставить на сцену"),
+    activate: z.boolean().optional(),
+    notes: z.string().optional().describe("Текст в журнал, привязанный к сцене"),
+    ...imageArgs,
+  },
+  wrap(async ({ subfolder, overwriteImage, ...a }) => {
+    const img = await ensureUploaded(a.image, "scene", subfolder ?? a.folder, overwriteImage);
+    const r = await call("createScene", { ...a, image: img.path }, 60000);
+    return { ...r, image: img };
+  }));
+
+server.tool("foundry_upload",
+  "Загрузить локальную картинку на сервер Foundry (через браузер GM) в папку по типу: " +
+  "<uploadRoot>/<папка типа>/<subfolder>/. Возвращает путь в Data. " +
+  "Тот же файл повторно не грузится; другой файл с тем же именем сохраняется как name-2.",
+  {
+    image: z.string().describe("Локальный путь (абсолютный или относительно localImagesRoot)"),
+    type: z.string().describe("Тип: npc, character, scene или любой другой (папка — из typeDirs в конфиге, иначе = имя типа)"),
+    subfolder: z.string().optional(),
+    overwrite: z.boolean().optional(),
+  },
+  wrap(async (a) => {
+    if (!toLocalPath(a.image)) throw new Error(`Не локальный файл: ${a.image}`);
+    return ensureUploaded(a.image, a.type, a.subfolder, !!a.overwrite);
+  }));
+
+server.tool("foundry_eval", "Выполнить произвольный JS в клиенте GM (async; результат через return). Для нестандартных случаев.",
+  { code: z.string() },
+  wrap((a) => call("eval", a, 60000)));
+
+await server.connect(new StdioServerTransport());
