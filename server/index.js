@@ -184,8 +184,10 @@ server.tool("foundry_browse", "Посмотреть файлы в папке Fou
   wrap((a) => call("browse", { path: a.path || config().uploadRoot })));
 
 // Tools are split by risk so permissions can be granted per tool name:
-//   safe (only add things): foundry_create_npc, foundry_create_scene, foundry_upload
-//   changes existing data:  foundry_update_npc (may overwrite the image file), foundry_activate_scene
+//   safe (only add things): foundry_create_npc, foundry_create_scene, foundry_upload,
+//                           foundry_add_lights, foundry_place_token
+//   changes existing data:  foundry_update_npc (may overwrite the image file), foundry_activate_scene,
+//                           foundry_set_atmosphere, foundry_remove_lights, foundry_remove_tokens
 const subfolderArg = { subfolder: z.string().optional().describe("Подпапка внутри папки типа; по умолчанию = folder") };
 const npcArgs = {
   name: z.string(),
@@ -273,6 +275,69 @@ server.tool("foundry_activate_scene",
       if (!s) throw new Error("Сцена не найдена: " + k);
       await s.activate(); return { id: s.id, name: s.name, active: s.active };`,
   })));
+
+const sceneArg = { scene: z.string().optional().describe("Имя или id сцены; по умолчанию — сцена, открытая у GM") };
+
+server.tool("foundry_add_lights",
+  "Добавить свет на существующую сцену (старый свет не трогается). Посмотри фон сцены, найди источники " +
+  "и передай их в долях картинки — как lights в foundry_create_scene.",
+  { ...sceneArg, lights: z.array(lightArg).min(1) },
+  wrap((a) => call("addLights", a)));
+
+server.tool("foundry_place_token",
+  "Поставить токен актёра на сцену так, чтобы низ его картинки стоял на нижнем краю сцены. " +
+  "Без x — в самое свободное место между уже стоящими токенами.",
+  {
+    actor: z.string().describe("Имя или id актёра"),
+    ...sceneArg,
+    x: z.number().min(0).max(1).optional().describe("Центр токена по горизонтали, доля ширины сцены (0 — левый край, 1 — правый)"),
+    hidden: z.boolean().optional().describe("Скрыть токен от игроков"),
+  },
+  wrap((a) => call("placeToken", a)));
+
+server.tool("foundry_scene_info",
+  "Что стоит на сцене: токены и свет с id и позициями в долях картинки, темнота, погода. " +
+  "Используй перед удалением, чтобы найти нужные id.",
+  { ...sceneArg },
+  wrap((a) => call("sceneInfo", a)));
+
+server.tool("foundry_remove_lights",
+  "Убрать свет со сцены: по id (из foundry_scene_info) или весь (all=true).",
+  { ...sceneArg, ids: z.array(z.string()).optional(), all: z.boolean().optional() },
+  wrap((a) => {
+    if (!a.all && !a.ids?.length) throw new Error("Укажи ids или all=true");
+    return call("removeLights", a);
+  }));
+
+server.tool("foundry_remove_tokens",
+  "Убрать токены со сцены: по id (из foundry_scene_info), все токены актёра (actor) или все (all=true). Актёры не удаляются.",
+  {
+    ...sceneArg,
+    ids: z.array(z.string()).optional(),
+    actor: z.string().optional().describe("Имя или id актёра (или имя токена)"),
+    all: z.boolean().optional(),
+  },
+  wrap((a) => {
+    if (!a.all && !a.actor && !a.ids?.length) throw new Error("Укажи ids, actor или all=true");
+    return call("removeTokens", a);
+  }));
+
+server.tool("foundry_set_atmosphere",
+  "Изменить атмосферу сцены: темноту, погоду, цветовой оттенок. Меняет только переданное.",
+  {
+    ...sceneArg,
+    darkness: z.number().min(0).max(1).optional().describe("Темнота: 0 — день, 1 — ночь"),
+    weather: z.string().optional().describe("Погода Foundry: rain, rainStorm, snow, blizzard, fog, leaves, …; пустая строка — убрать"),
+    tint: z.object({
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Оттенок #rrggbb (холодная ночь ~#4060ff, закат ~#ff8040)"),
+      intensity: z.number().min(0).max(1).optional().describe("Сила оттенка, по умолчанию 0.5; 0 — убрать оттенок"),
+    }).optional(),
+    transition: z.number().min(0).max(60).optional().describe("Плавный переход темноты, секунды"),
+  },
+  wrap((a) => {
+    if (a.darkness == null && a.weather == null && !a.tint) throw new Error("Нечего менять: передай darkness, weather или tint");
+    return call("setAtmosphere", a);
+  }));
 
 server.tool("foundry_upload",
   "Загрузить локальную картинку на сервер Foundry в папку по типу: <uploadRoot>/<папка типа>/<subfolder>/. " +

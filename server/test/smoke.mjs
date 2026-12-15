@@ -97,6 +97,24 @@ check(last("createScene").params.lights?.[0]?.animation === "torch" && last("cre
   "create_scene forwards lights and darkness");
 r = await callT("foundry_create_scene", { name: "L", image: "icons/a.webp", lights: [{ x: 1.5, y: 0, radius: 0.1 }] });
 check(r.err, "light outside the image is rejected");
+await callT("foundry_add_lights", { scene: "S", lights: [{ x: 0.5, y: 0.5, radius: 0.1 }] });
+check(last("addLights").params.scene === "S" && last("addLights").params.lights.length === 1, "add_lights forwards scene and lights");
+r = await callT("foundry_add_lights", { lights: [] });
+check(r.err, "add_lights needs at least one light");
+await callT("foundry_place_token", { actor: "Old", x: 0.3 });
+check(last("placeToken").params.actor === "Old" && last("placeToken").params.x === 0.3, "place_token forwards actor and x");
+r = await callT("foundry_set_atmosphere", { scene: "S" });
+check(r.err && !seen.some((m) => m.action === "setAtmosphere"), "set_atmosphere refuses an empty change");
+await callT("foundry_set_atmosphere", { weather: "rain", tint: { color: "#4060ff" }, darkness: 0.8, transition: 5 });
+check(last("setAtmosphere").params.weather === "rain" && last("setAtmosphere").params.transition === 5, "set_atmosphere forwards changes");
+r = await callT("foundry_remove_lights", { scene: "S" });
+check(r.err && !seen.some((m) => m.action === "removeLights"), "remove_lights needs ids or all");
+r = await callT("foundry_remove_tokens", { scene: "S", ids: [] });
+check(r.err && !seen.some((m) => m.action === "removeTokens"), "remove_tokens needs ids, actor or all");
+await callT("foundry_remove_tokens", { actor: "Old" });
+check(last("removeTokens").params.actor === "Old", "remove_tokens by actor forwarded");
+await callT("foundry_scene_info", {});
+check(!!last("sceneInfo"), "scene_info forwarded");
 await callT("foundry_activate_scene", { scene: "S" });
 check(last("eval").params.code.includes('"S"') && last("eval").params.code.includes("activate()"), "activate_scene evals activate");
 

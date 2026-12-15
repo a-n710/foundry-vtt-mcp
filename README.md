@@ -84,11 +84,17 @@ The address of the MCP server for the module is set in Foundry itself: Configure
 - `foundry_update_npc`: update an existing actor (image, description, folder). `overwriteImage=true` overwrites the image file.
 - `foundry_create_scene`: create a scene sized to its image, optionally with tokens, lights and a journal note. The image goes into the scene folder. Never activates the scene or overwrites files.
   Lights (`lights`) are placed by Claude from the image: it finds torches, lamps, windows and fires and passes their position and radius as fractions of the image (0..1), with optional colour, animation (`torch`, `flame`, `pulse`, …) and cone angle. `darkness` (0..1) sets the scene's darkness level so the lights show.
+- `foundry_add_lights`: add lights to an existing scene, the same way as `lights` above. Existing lights stay.
+- `foundry_place_token`: put an actor's token on a scene so the bottom of its image stands on the bottom edge of the scene; at `x` (fraction of the scene width) or, without it, in the widest gap between the tokens already there. Without `scene`, uses the scene the GM has open.
+- `foundry_set_atmosphere`: change a scene's darkness (optionally with a smooth `transition`), weather (`rain`, `snow`, `fog`, …; empty string clears it) and colour tint. Only what is passed changes.
+- `foundry_scene_info`: what is on a scene: tokens and lights with ids and positions in the same fractions as the input, darkness, weather
+- `foundry_remove_lights`: remove lights by id, or all of them
+- `foundry_remove_tokens`: remove tokens by id, every token of an actor, or all of them. Actors themselves stay.
 - `foundry_activate_scene`: activate a scene (show it to players) by name or id
 - `foundry_upload`: put a local image into the folder for a given type, without creating a document; never overwrites
 - `foundry_eval`: run arbitrary JS in the GM client
 
-Tools are split by risk so they can be auto-approved by name. Only adding things: `foundry_create_npc`, `foundry_create_scene`, `foundry_upload` (plus the read-only `foundry_status`, `foundry_list`, `foundry_browse`). Changing existing data: `foundry_update_npc`, `foundry_activate_scene`, `foundry_eval`.
+Tools are split by risk so they can be auto-approved by name. Only adding things: `foundry_create_npc`, `foundry_create_scene`, `foundry_upload`, `foundry_add_lights`, `foundry_place_token` (plus the read-only `foundry_status`, `foundry_list`, `foundry_browse`, `foundry_scene_info`). Changing existing data: `foundry_update_npc`, `foundry_activate_scene`, `foundry_set_atmosphere`, `foundry_remove_lights`, `foundry_remove_tokens`, `foundry_eval`.
 
 ## Test without Foundry
 

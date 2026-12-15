@@ -68,6 +68,67 @@ function lightData(l, { width, height, sceneX = 0, sceneY = 0, size, distance })
   };
 }
 
+// Scene by id or name; without a key, the scene the GM is looking at.
+function findScene(key) {
+  const s = key ? (game.scenes.get(key) ?? game.scenes.getName(key)) : canvas?.scene;
+  if (!s) throw new Error(key ? `Сцена не найдена: ${key}` : "У GM не открыта сцена — укажи scene");
+  return s;
+}
+
+// The image area of a scene in canvas px (without padding) and its grid scale.
+function sceneDims(scene) {
+  const d = scene.dimensions ?? {};
+  return {
+    width: d.sceneWidth ?? scene.width, height: d.sceneHeight ?? scene.height,
+    sceneX: d.sceneX ?? 0, sceneY: d.sceneY ?? 0,
+    size: scene.grid?.size ?? 100, distance: scene.grid?.distance ?? 1,
+  };
+}
+
+const addLights = (scene, lights) =>
+  scene.createEmbeddedDocuments("AmbientLight", lights.map((l) => lightData(l, sceneDims(scene))));
+
+// Height in px of a token's visible image: its w×h box, the texture fit mode and scaleY.
+function tokenImageHeight({ wPx, hPx, imgRatio, fit = "contain", scaleY = 1 }) {
+  const byWidth = wPx / imgRatio;
+  const h = fit === "fill" || fit === "height" ? hPx
+    : fit === "width" ? byWidth
+    : fit === "cover" ? Math.max(hPx, byWidth)
+    : Math.min(hPx, byWidth); // contain (default)
+  return h * Math.abs(scaleY);
+}
+
+// Top-left y of a token box so the bottom of its image sits on `bottom`.
+// The image hangs on the box centre at anchorY: it spans centre - anchorY*imgH … centre + (1-anchorY)*imgH.
+const yForBottom = (bottom, hPx, imgH, anchorY = 0.5) => Math.round(bottom - (1 - anchorY) * imgH - hPx / 2);
+
+// Centre x of the widest free stretch of [left, right], given occupied [a, b] spans.
+function freeSpotX(left, right, taken) {
+  let best = { len: -1, x: (left + right) / 2 }, cur = left;
+  for (const [a, b] of [...taken].sort((p, q) => p[0] - q[0])) {
+    if (a - cur > best.len) best = { len: a - cur, x: (cur + a) / 2 };
+    cur = Math.max(cur, b);
+  }
+  if (right - cur > best.len) best = { len: right - cur, x: (cur + right) / 2 };
+  return best.x;
+}
+
+// The given ids, all of which must exist in the collection.
+function pickIds(collection, ids = [], what) {
+  const missing = ids.filter((id) => !collection.get(id));
+  if (missing.length) throw new Error(`${what} не найден: ${missing.join(", ")}`);
+  return ids;
+}
+
+// "#rrggbb" → hue 0..1, as Scene environment.base.hue expects.
+function hexHue(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  if (!d) return 0;
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round((((h * 60) + 360) % 360) / 360 * 1000) / 1000;
+}
+
 function imageSize(src) {
   return new Promise((res, rej) => {
     const img = new Image();
@@ -163,15 +224,7 @@ const ACTIONS = {
       placed.push({ name: an });
     }
 
-    let lightCount = 0;
-    if (lights.length) {
-      const dims = {
-        width, height, sceneX: scene.dimensions?.sceneX ?? 0, sceneY: scene.dimensions?.sceneY ?? 0,
-        size: scene.grid?.size ?? gridSize, distance: scene.grid?.distance ?? 1,
-      };
-      const made = await scene.createEmbeddedDocuments("AmbientLight", lights.map((l) => lightData(l, dims)));
-      lightCount = made.length;
-    }
+    const lightIds = lights.length ? (await addLights(scene, lights)).map((l) => l.id) : [];
 
     if (notes) {
       const j = await JournalEntry.create({ name, pages: [{ name, type: "text", text: { content: notes } }] });
@@ -182,7 +235,106 @@ const ACTIONS = {
       await scene.update({ thumb: t.thumb });
     } catch {}
     if (activate) await scene.activate();
-    return { id: scene.id, name: scene.name, width, height, tokens: placed, lights: lightCount };
+    return { id: scene.id, name: scene.name, width, height, tokens: placed, lights: lightIds };
+  },
+
+  async addLights({ scene: key, lights }) {
+    const scene = findScene(key);
+    const made = await addLights(scene, lights);
+    return { scene: scene.name, lights: made.map((l) => l.id) };
+  },
+
+  // Token whose image stands on the bottom edge of the scene, at x (fraction of the scene width)
+  // or, without x, in the widest gap between the tokens already there.
+  async placeToken({ scene: key, actor: who, x, hidden }) {
+    const scene = findScene(key);
+    const actor = game.actors.get(who) ?? game.actors.getName(who);
+    if (!actor) throw new Error(`Актёр не найден: ${who}`);
+    const d = sceneDims(scene);
+    const proto = actor.prototypeToken;
+    const tex = proto.texture ?? {};
+    const wPx = (proto.width ?? 1) * d.size, hPx = (proto.height ?? 1) * d.size;
+    let imgRatio = 1;
+    try { const s = await imageSize(tex.src || actor.img); imgRatio = s.width / s.height; } catch {}
+    const imgH = tokenImageHeight({ wPx, hPx, imgRatio, fit: tex.fit, scaleY: tex.scaleY ?? 1 });
+
+    const left = d.sceneX, right = d.sceneX + d.width;
+    const taken = scene.tokens.contents.map((t) => [t.x, t.x + (t.width ?? 1) * d.size]);
+    let cx = x != null ? left + x * d.width : freeSpotX(left, right, taken);
+    if (wPx < d.width) cx = Math.min(Math.max(cx, left + wPx / 2), right - wPx / 2);
+
+    const td = await actor.getTokenDocument({
+      x: Math.round(cx - wPx / 2), y: yForBottom(d.sceneY + d.height, hPx, imgH, tex.anchorY ?? 0.5), hidden: !!hidden,
+    });
+    const [t] = await scene.createEmbeddedDocuments("Token", [td.toObject()]);
+    return { id: t.id, scene: scene.name, actor: actor.name, x: t.x, y: t.y };
+  },
+
+  // What is on a scene, positions as fractions of the scene image (same units as lights / x on input).
+  async sceneInfo({ scene: key }) {
+    const scene = findScene(key);
+    const d = sceneDims(scene);
+    const fx = (px) => Math.round(((px - d.sceneX) / d.width) * 1000) / 1000;
+    const fy = (px) => Math.round(((px - d.sceneY) / d.height) * 1000) / 1000;
+    const env = scene.environment ?? {};
+    return {
+      id: scene.id, name: scene.name, active: scene.active,
+      darkness: env.darknessLevel, weather: scene.weather || null,
+      tokens: scene.tokens.contents.map((t) => ({
+        id: t.id, name: t.name, actor: t.actor?.name ?? null,
+        x: fx(t.x + ((t.width ?? 1) * d.size) / 2), hidden: !!t.hidden,
+      })),
+      lights: scene.lights.contents.map((l) => ({
+        id: l.id, x: fx(l.x), y: fy(l.y),
+        radius: Math.round(((l.config.dim * d.size) / d.distance / d.width) * 1000) / 1000,
+        color: l.config.color ? (l.config.color.css ?? String(l.config.color)) : null,
+        animation: l.config.animation?.type || null,
+      })),
+    };
+  },
+
+  async removeLights({ scene: key, ids, all }) {
+    const scene = findScene(key);
+    const del = all ? scene.lights.contents.map((l) => l.id) : pickIds(scene.lights, ids, "Свет");
+    if (del.length) await scene.deleteEmbeddedDocuments("AmbientLight", del);
+    return { scene: scene.name, removed: del.length };
+  },
+
+  // By token ids, by actor (every token of that actor, or token name), or all.
+  async removeTokens({ scene: key, ids, actor, all }) {
+    const scene = findScene(key);
+    let del;
+    if (all) del = scene.tokens.contents.map((t) => t.id);
+    else if (actor) {
+      del = scene.tokens.contents
+        .filter((t) => t.actorId === actor || t.actor?.name === actor || t.name === actor).map((t) => t.id);
+      if (!del.length) throw new Error(`На сцене «${scene.name}» нет токенов «${actor}»`);
+    } else del = pickIds(scene.tokens, ids, "Токен");
+    if (del.length) await scene.deleteEmbeddedDocuments("Token", del);
+    return { scene: scene.name, removed: del.length };
+  },
+
+  async setAtmosphere({ scene: key, darkness, weather, tint, transition }) {
+    const scene = findScene(key);
+    const upd = {};
+    if (weather != null) {
+      const known = Object.keys(CONFIG.weatherEffects ?? {});
+      if (weather && known.length && !known.includes(weather)) {
+        throw new Error(`Неизвестная погода «${weather}». Есть: ${known.join(", ")}`);
+      }
+      upd.weather = weather;
+    }
+    if (tint) {
+      if (tint.color) upd["environment.base.hue"] = hexHue(tint.color);
+      upd["environment.base.intensity"] = tint.intensity ?? (tint.color ? 0.5 : 0);
+    }
+    if (darkness != null) upd["environment.darknessLevel"] = darkness;
+    await scene.update(upd, transition ? { animateDarkness: transition * 1000 } : {});
+    const env = scene.environment ?? {};
+    return {
+      scene: scene.name, darkness: env.darknessLevel, weather: scene.weather || null,
+      tint: { hue: env.base?.hue, intensity: env.base?.intensity },
+    };
   },
 
   // Same name + same bytes → reuse; same name + other bytes → name-2, name-3… (unless overwrite).
