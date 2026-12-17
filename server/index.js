@@ -87,8 +87,9 @@ function call(action, params = {}, timeout = 30000) {
 // One safe path segment: no slashes, no "..", NFC (macOS may hand out NFD names for Cyrillic).
 const seg = (s) => s.normalize("NFC").replace(/[\\/:*?"<>|]+/g, "_").replace(/^\.+/, "").trim();
 const joinDir = (...parts) => parts.filter(Boolean).flatMap((p) => p.split("/")).filter(Boolean).join("/");
-// Sanitized per segment, so neither the type nor a typeDirs value can climb out of uploadRoot.
-const typeDir = (type) => joinDir(...String(config().typeDirs[type] ?? type).split("/").map(seg));
+// A relative path sanitized per segment ("a/../b" → "a/b"), so nothing can climb out of uploadRoot.
+const safePath = (s) => joinDir(...String(s).split("/").map(seg));
+const typeDir = (type) => safePath(config().typeDirs[type] ?? type);
 
 // Local folder and its synced copy on the Foundry machine, for images or music.
 const roots = (cfg, kind = "image") => kind === "music"
@@ -172,7 +173,7 @@ async function ensureUploaded(image, type, subfolder, overwrite = false, kind = 
   const cfg = config();
   const td = typeDir(type);
   if (!td) throw new Error(`Недопустимый тип: ${type}`);
-  const dir = joinDir(cfg.uploadRoot, td, subfolder && seg(subfolder));
+  const dir = joinDir(cfg.uploadRoot, td, subfolder && safePath(subfolder));
   const name = seg(path.basename(local));
   let sshNote;
   if (cfg.ssh.host && cfg.ssh.dataRoot) {
@@ -218,12 +219,14 @@ server.tool("foundry_browse", "Посмотреть файлы в папке Fou
 //                           foundry_play_music, foundry_stop_music, foundry_music_next, foundry_music_volume,
 //                           foundry_set_playlist, foundry_set_scene_music
 //   read-only also: foundry_scene_info, foundry_music_status, foundry_find_audio; adds also: foundry_add_music
-const subfolderArg = { subfolder: z.string().optional().describe("Подпапка внутри папки типа; по умолчанию = folder") };
+const subfolderArg = { subfolder: z.string().optional().describe("Подпапка (можно путь a/b) внутри папки типа; по умолчанию = folder") };
+const folderDesc = (kind) => `Папка ${kind} в Foundry. Имя — ищется на любом уровне, иначе создаётся в корне. ` +
+  "Путь «Стол/Сессия 3» (или «/Имя» — от корня) — недостающие папки создаются с нужным родителем, до 4 уровней.";
 const npcArgs = {
   name: z.string(),
   image: z.string().describe("Локальный путь (абсолютный или относительно localImagesRoot) — будет загружен; или путь в Foundry Data"),
   description: z.string().optional().describe("HTML/текст описания"),
-  folder: z.string().optional().describe("Имя папки актёров (создастся при необходимости)"),
+  folder: z.string().optional().describe(folderDesc("актёров")),
   actorType: z.string().optional().describe("Тип актёра, по умолчанию npc.actorType из конфига"),
   descriptionField: z.string().optional().describe("Поле описания, по умолчанию npc.descriptionField из конфига"),
   ...subfolderArg,
@@ -281,7 +284,7 @@ server.tool("foundry_create_scene",
   {
     name: z.string(),
     image: z.string(),
-    folder: z.string().optional(),
+    folder: z.string().optional().describe(folderDesc("сцен")),
     gridSize: z.number().optional().describe("px на клетку, по умолчанию 100"),
     gridless: z.boolean().optional().describe("Без сетки (по умолчанию true)"),
     tokens: z.array(z.string()).optional().describe("Имена актёров, чьи токены поставить на сцену"),

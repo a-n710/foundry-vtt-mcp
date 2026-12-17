@@ -24,7 +24,15 @@ claude/npc/Леди 2.5/Бал — хозяин v2 04.png
 claude/scenes/Леди 2.5/Бальный зал.png
 ```
 
-The type folder comes from the actor type, or from `scene` for scenes (see `typeDirs`). The subfolder defaults to the name of the Foundry folder (`folder`), and you can set it explicitly with `subfolder`.
+The type folder comes from the actor type, or from `scene` for scenes (see `typeDirs`). The subfolder defaults to the Foundry folder (`folder`), and you can set it explicitly with `subfolder`.
+
+`folder` (actors and scenes) is a name or a path:
+
+- `"Бал"`: a folder with that name at any depth; if there's none, it's created at the top level.
+- `"Леди 2.5/Бал"`: walked from the top; missing folders are created under the right parent. The image goes into `…/scenes/Леди 2.5/Бал/`.
+- `"/Бал"`: a folder with that name at the top level only.
+
+Foundry nests folders at most 4 levels deep; a longer path is an error.
 
 There are two delivery modes, tried in this order:
 

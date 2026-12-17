@@ -77,7 +77,7 @@ check(last("createNpc").params.image === "assets/claude/npc/Леди 2.5/a b.png
 check(!("subfolder" in last("createNpc").params), "upload-only args not forwarded to bridge");
 
 await callT("foundry_create_npc", { name: "Y", image: path.join(tmp, "Леди 2.5/a b.png"), actorType: "character", subfolder: "a/../b" });
-check(last("upload").params.dir === "assets/claude/characters/a_.._b", `type dir by actorType, subfolder sanitized: ${last("upload").params.dir}`);
+check(last("upload").params.dir === "assets/claude/characters/a/b", `type dir by actorType, subfolder sanitized: ${last("upload").params.dir}`);
 
 let n = seen.length;
 await callT("foundry_create_npc", { name: "Z", image: "icons/svg/mystery-man.svg" });

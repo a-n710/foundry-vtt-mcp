@@ -60,10 +60,24 @@ function connect() {
 }
 function retry() { setTimeout(connect, 5000); }
 
-async function getFolder(name, type) {
-  if (!name) return null;
-  return game.folders.find((f) => f.type === type && f.name === name)
-    ?? (await Folder.create({ name, type }));
+// Folder by name or path. A bare name ("Бал") matches a folder of that name at any depth, else
+// one is created at the top. A path ("Леди 2.5/Бал", or "/Бал" for the top level) is walked from the
+// top, creating what's missing under the right parent.
+async function getFolder(spec, type) {
+  const parts = (spec ?? "").split("/").map((s) => s.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  if (parts.length === 1 && !spec.trim().startsWith("/")) {
+    return game.folders.find((f) => f.type === type && f.name === parts[0])
+      ?? (await Folder.create({ name: parts[0], type }));
+  }
+  const max = globalThis.CONST?.FOLDER_MAX_DEPTH ?? 4;
+  if (parts.length > max) throw new Error(`Папки Foundry вкладываются не глубже ${max} уровней: ${spec}`);
+  let parent = null;
+  for (const name of parts) {
+    parent = game.folders.find((f) => f.type === type && f.name === name && (f.folder?.id ?? null) === (parent?.id ?? null))
+      ?? (await Folder.create({ name, type, folder: parent?.id ?? null }));
+  }
+  return parent;
 }
 
 const fileUrl = (src) => (/^https?:/.test(src) ? src

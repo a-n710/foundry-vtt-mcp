@@ -24,7 +24,7 @@ const ctx = vm.createContext({
     return { ok: !!b, arrayBuffer: async () => b };
   },
 });
-vm.runInContext(src + "\nglobalThis.ACTIONS = ACTIONS; globalThis.lightData = lightData; Object.assign(globalThis, { tokenImageHeight, yForBottom, freeSpotX, hexHue });", ctx);
+vm.runInContext(src + "\nglobalThis.ACTIONS = ACTIONS; globalThis.lightData = lightData; globalThis.getFolder = getFolder; Object.assign(globalThis, { tokenImageHeight, yForBottom, freeSpotX, hexHue });", ctx);
 const up = (bytes, name = "a.png") => ctx.ACTIONS.upload({ dir: "assets/claude/npc", name, data: Buffer.from(bytes).toString("base64") });
 const check = (c, m) => { console.log(c ? "ok  " : "FAIL", m); if (!c) process.exitCode = 1; };
 
@@ -38,6 +38,27 @@ r = await up([7], "Хозяин бала.png");
 check(r.uploaded && store.has("assets/claude/npc/Хозяин бала.png"), "cyrillic name uploaded");
 r = await up([7], "Хозяин бала.png");
 check(r.reused, "cyrillic name recognised after browse (URL-encoded listing)");
+
+// Folders: bare name anywhere, path walked from the top with the right parents.
+const folders = [];
+const mkFolder = (name, type, parent = null) => {
+  const f = { id: `f${folders.length}`, name, type, get folder() { return parent; } };
+  folders.push(f); return f;
+};
+const deep = mkFolder("Бал", "Scene", mkFolder("Леди 2.5", "Scene"));
+ctx.game = { folders: { find: (fn) => folders.find(fn) } };
+ctx.Folder = { create: async ({ name, type, folder }) => mkFolder(name, type, folders.find((f) => f.id === folder) ?? null) };
+check(await ctx.getFolder("Бал", "Scene") === deep, "bare name finds a nested folder");
+check(await ctx.getFolder(" Леди 2.5 / Бал ", "Scene") === deep, "path finds the same folder");
+let n = folders.length;
+const top = await ctx.getFolder("/Бал", "Scene");
+check(top !== deep && top.folder === null && folders.length === n + 1, "'/Бал' creates a top-level folder");
+const made = await ctx.getFolder("Леди 2.5/Сессия 3/Сцены", "Scene");
+check(made.name === "Сцены" && made.folder.name === "Сессия 3" && made.folder.folder === deep.folder && folders.length === n + 3,
+  "missing levels created under the right parents");
+check((await ctx.getFolder("Леди 2.5", "Actor")).type === "Actor", "folders are per document type");
+check(await ctx.getFolder("", "Scene") === null && await ctx.getFolder(undefined, "Scene") === null, "no folder → null");
+check(await ctx.getFolder("a/b/c/d/e", "Scene").then(() => false, (e) => /4/.test(e.message)), "deeper than 4 levels → error");
 
 // Light placement: image fractions → scene px, radius → distance units (5 ft per 100 px).
 const L = ctx.lightData({ x: 0.25, y: 0.5, radius: 0.1, color: "#ff9329", animation: "torch" },
