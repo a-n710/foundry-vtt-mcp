@@ -15,7 +15,7 @@ fs.writeFileSync(path.join(tmp, "Леди 2.5", "a b.png"), Buffer.from([1, 2, 3
 
 const cfgFile = path.join(tmp, "config.json");
 const writeCfg = (extra = {}) => fs.writeFileSync(cfgFile, JSON.stringify({
-  port: PORT, localImagesRoot: tmp, uploadRoot: "/assets/claude/", typeDirs: { scene: "backdrops" }, ...extra,
+  port: PORT, token: "t", localImagesRoot: tmp, uploadRoot: "/assets/claude/", typeDirs: { scene: "backdrops" }, ...extra,
 }));
 writeCfg();
 
@@ -37,9 +37,20 @@ check(tools.includes("foundry_upload") && tools.includes("foundry_create_npc"), 
 let r = await callT("foundry_create_npc", { name: "X", image: "Леди 2.5/a b.png" });
 check(r.err && r.body.includes("не подключён"), "error when Foundry is not connected");
 
+// Auth: no token or a wrong one is refused during the handshake.
+const tryConnect = (q) => new Promise((res) => {
+  const w = new WebSocket(`ws://127.0.0.1:${PORT}/${q}`);
+  w.on("open", () => { w.close(); res("open"); });
+  w.on("unexpected-response", (_req, resp) => res(resp.statusCode));
+  w.on("error", () => res("error"));
+});
+check(await tryConnect("") === 401 && await tryConnect("?token=x") === 401, "connection without / with wrong token → 401");
+r = JSON.parse((await callT("foundry_status")).body);
+check(!r.connected && /неверным токеном/.test(r.authError) && r.config.token === "***", `status shows authError, token masked`);
+
 // Fake bridge.
 const seen = [];
-const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=t`);
 await new Promise((res) => ws.on("open", res));
 ws.send(JSON.stringify({ type: "hello", world: "W", system: "blades-in-the-dark", actorTypes: ["character", "npc"] }));
 ws.on("message", (raw) => {
@@ -51,6 +62,9 @@ ws.on("message", (raw) => {
 await new Promise((res) => setTimeout(res, 100));
 const last = (action) => seen.filter((m) => m.action === action).at(-1);
 
+r = JSON.parse((await callT("foundry_status")).body);
+check(!r.authError, "authError cleared after a good connection");
+check(await tryConnect("?token=bad") === 401, "intruder refused");
 r = JSON.parse((await callT("foundry_status")).body);
 check(r.connected && r.system === "blades-in-the-dark" && r.config.uploadRoot === "assets/claude" && r.config.typeDirs.npc === "npc" && !r.config._error, "status shows hello + config");
 
@@ -78,6 +92,10 @@ check(last("upload").params.dir === "assets/claude/backdrops" && last("createSce
 
 await callT("foundry_upload", { image: "Леди 2.5/a b.png", type: "item", subfolder: "Лут" });
 check(last("upload").params.dir === "assets/claude/item/Лут", "unknown type → folder named after type");
+await callT("foundry_upload", { image: "Леди 2.5/a b.png", type: "../../x" });
+check(last("upload").params.dir === "assets/claude/x", `type can't climb out of uploadRoot: ${last("upload").params.dir}`);
+r = await callT("foundry_upload", { image: "Леди 2.5/a b.png", type: ".." });
+check(r.err && r.body.includes("Недопустимый тип"), "type '..' is rejected");
 
 // Split tools: create never touches an existing actor or overwrites; update/activate are separate.
 n = seen.length;
@@ -154,7 +172,7 @@ r = JSON.parse((await callT("foundry_status")).body);
 check(r.config._error?.includes("ошибка") && r.config.uploadRoot === "other", "broken config → error shown, last good kept");
 
 // Disconnect mid-call must fail fast, not wait for timeout.
-const ws2 = new WebSocket(`ws://127.0.0.1:${PORT}`);
+const ws2 = new WebSocket(`ws://127.0.0.1:${PORT}/?token=t`);
 await new Promise((res) => ws2.on("open", res));
 ws2.on("message", () => setTimeout(() => ws2.close(), 50));
 await new Promise((res) => setTimeout(res, 100));

@@ -10,6 +10,7 @@ export const CONFIG_PATH = process.env.FOUNDRY_MCP_CONFIG
 
 const DEFAULTS = {
   port: 7777,
+  token: "", // shared secret with the module; required
   localImagesRoot: "",
   uploadRoot: "claude",
   typeDirs: { npc: "npc", character: "characters", scene: "scenes", music: "music" },

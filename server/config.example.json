@@ -1,5 +1,6 @@
 {
   "port": 7777,
+  "token": "replace-with-a-long-random-string",
   "localImagesRoot": "~/path/to/Images",
   "uploadRoot": "claude",
   "typeDirs": {

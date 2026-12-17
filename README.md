@@ -36,13 +36,13 @@ Both modes use the same rule. If a file with the same name and the same content 
 ## Installation
 
 1. `cd server && npm install`
-2. `cp config.example.json config.json` and fill in the paths (see below).
+2. `cp config.example.json config.json`, fill in the paths (see below) and set `token` to a long random string, e.g. from `openssl rand -hex 24`.
 3. Copy `foundry-mcp-bridge/` into `Data/modules/` on the Foundry server, then enable the module in your world.
 4. Connect it to Claude Code. This is needed once, and there are no settings in the command:
    ```
    claude mcp add foundry --scope user -- node /abs/path/foundry-mcp/server/index.js
    ```
-5. Open the world as GM. The browser console should show `foundry-mcp-bridge | connected`.
+5. Open the world as GM, and in the module's settings paste the same string into **MCP token**. The browser console should show `foundry-mcp-bridge | connected`.
 
 ## Configuration: `server/config.json`
 
@@ -51,6 +51,7 @@ The server re-reads the file whenever it changes, so edits apply without restart
 ```json
 {
   "port": 7777,
+  "token": "<long random string>",
   "localImagesRoot": "~/…/Images",
   "uploadRoot": "claude",
   "typeDirs": { "npc": "npc", "character": "characters", "scene": "scenes" },
@@ -63,6 +64,7 @@ The server re-reads the file whenever it changes, so edits apply without restart
 | Key | Default | Purpose |
 |---|---|---|
 | `port` | `7777` | WebSocket port. The module setting has to match it. |
+| `token` | — | Shared secret. It must match the module's **MCP token** setting. Without it the server refuses every connection. |
 | `localImagesRoot` | — | Local images folder. Relative paths are resolved against it. `~/` works. |
 | `uploadRoot` | `claude` | Folder in Foundry Data where images are put |
 | `typeDirs` | `npc→npc`, `character→characters`, `scene→scenes` | Type → folder map. It's merged with the defaults. A type not listed gets a folder with its own name. |
@@ -124,4 +126,6 @@ Tools are split by risk so they can be auto-approved by name. Only adding things
 
 ## Security
 
-The WebSocket listens only on 127.0.0.1, and `foundry_eval` runs any code with GM permissions. There's no authentication: any local process, or any page open in the browser, can connect to the port.
+The WebSocket listens only on 127.0.0.1, and `foundry_eval` runs any code with GM permissions. Because a WebSocket isn't bound by CORS, any page open in the browser could otherwise connect to the port. So the server requires the shared `token`: the module sends it as `?token=` when it connects, and the server checks it during the handshake. A connection without the right token gets a 401 and never replaces the connected module. If no token is configured, nothing can connect. `foundry_status` shows why the last attempt was refused (`authError`) and masks the token in `config`.
+
+Image paths are cleaned segment by segment, including the type folder, so no argument can write outside `uploadRoot`.

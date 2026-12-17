@@ -21,7 +21,7 @@ fs.writeFileSync(path.join(data, "claude/npc/Леди 2.5/it's a b.png"), "OTHER
 
 const cfgFile = path.join(tmp, "config.json");
 fs.writeFileSync(cfgFile, JSON.stringify({
-  port: PORT, localImagesRoot: local, ssh: { host: "fake", syncRoot: synced + "/", dataRoot: data },
+  port: PORT, token: "t", localImagesRoot: local, ssh: { host: "fake", syncRoot: synced + "/", dataRoot: data },
 }));
 
 const transport = new StdioClientTransport({
@@ -31,7 +31,7 @@ const transport = new StdioClientTransport({
 });
 const client = new Client({ name: "smoke", version: "0" });
 await client.connect(transport);
-const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=t`);
 await new Promise((res) => ws.on("open", res));
 const uploads = [];
 ws.on("message", (raw) => {

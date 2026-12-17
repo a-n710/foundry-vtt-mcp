@@ -8,6 +8,12 @@ Hooks.once("init", () => {
     scope: "client", config: true, type: String, default: "ws://127.0.0.1:7777",
     onChange: () => ws?.close(),
   });
+  game.settings.register(MOD, "token", {
+    name: "MCP token",
+    hint: "Тот же секрет, что token в server/config.json. Без него сервер не примет подключение.",
+    scope: "client", config: true, type: String, default: "",
+    onChange: () => ws?.close(),
+  });
   game.settings.register(MOD, "enabled", {
     name: "Подключаться к MCP", scope: "client", config: true, type: Boolean, default: true,
     onChange: (v) => (v ? game.user.isGM && connect() : ws?.close()),
@@ -16,9 +22,20 @@ Hooks.once("init", () => {
 
 Hooks.once("ready", () => { if (game.user.isGM) connect(); });
 
+let warnedNoToken = false;
 function connect() {
   if (ws || !game.settings.get(MOD, "enabled")) return;
-  try { ws = new WebSocket(game.settings.get(MOD, "url")); } catch { ws = null; return retry(); }
+  const token = game.settings.get(MOD, "token");
+  if (!token) {
+    if (!warnedNoToken) ui.notifications.warn(`${MOD}: задай MCP token в настройках модуля (тот же, что в config.json)`);
+    warnedNoToken = true;
+    return retry();
+  }
+  try {
+    const url = new URL(game.settings.get(MOD, "url"));
+    url.searchParams.set("token", token);
+    ws = new WebSocket(url);
+  } catch { ws = null; return retry(); }
   ws.onopen = () => {
     console.log(`${MOD} | connected`);
     ws.send(JSON.stringify({

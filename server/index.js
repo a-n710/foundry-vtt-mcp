@@ -11,12 +11,14 @@ import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 
 const PORT = config().port; // the only setting that needs a restart
 
 let sock = null;
 let hello = null;
 let wsError = null;
+let authError = null; // why the last connection attempt was refused
 let seq = 0;
 const pending = new Map();
 // stdout is the MCP channel: diagnostics go to stderr only.
@@ -26,13 +28,27 @@ function rejectAll(reason) {
   for (const [id, p] of pending) { pending.delete(id); p.reject(new Error(reason)); }
 }
 
-const wss = new WebSocketServer({ host: "127.0.0.1", port: PORT });
+// Shared secret: the module connects to ws://…/?token=<config.token>. Checked during the handshake,
+// so a refused client never replaces the connected bridge. No token configured → nobody gets in.
+function verifyClient({ req }, done) {
+  const want = config().token || "";
+  const got = new URL(req.url, "ws://x").searchParams.get("token") || "";
+  const ok = want && got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+  if (ok) return done(true);
+  authError = want
+    ? `отклонено подключение с неверным токеном (origin ${req.headers.origin || "?"})`
+    : "token не задан в config.json: задай его и тот же в настройках модуля";
+  log(authError);
+  done(false, 401, "Unauthorized");
+}
+
+const wss = new WebSocketServer({ host: "127.0.0.1", port: PORT, verifyClient });
 // E.g. EADDRINUSE when a second Claude session starts this server: keep MCP alive, report via foundry_status.
 wss.on("error", (e) => { wsError = e.message; log("websocket server error:", e.message); });
 wss.on("listening", () => log(`listening on ws://127.0.0.1:${PORT}`));
 wss.on("connection", (ws, req) => {
   if (sock && sock !== ws) { log("new Foundry client replaces the old one"); sock.close(); rejectAll("Foundry переподключился"); }
-  sock = ws;
+  sock = ws; authError = null;
   log("Foundry connected from", req.headers.origin || "?");
   ws.on("message", (raw) => {
     let msg;
@@ -56,7 +72,8 @@ function call(action, params = {}, timeout = 30000) {
   if (!sock || sock.readyState !== 1) {
     throw new Error(wsError
       ? `WebSocket-сервер не запущен (${wsError}). Возможно, порт ${PORT} занят другой сессией Claude.`
-      : "Foundry не подключён: открой мир под GM с включённым модулем foundry-mcp-bridge.");
+      : "Foundry не подключён: открой мир под GM с включённым модулем foundry-mcp-bridge."
+        + (authError ? ` Последняя попытка: ${authError}.` : ""));
   }
   const id = ++seq;
   return new Promise((resolve, reject) => {
@@ -67,10 +84,11 @@ function call(action, params = {}, timeout = 30000) {
 }
 
 // Where uploaded images go inside Foundry Data: <uploadRoot>/<dir for type>/<subfolder>/<file>.
-const typeDir = (type) => config().typeDirs[type] ?? type;
 // One safe path segment: no slashes, no "..", NFC (macOS may hand out NFD names for Cyrillic).
 const seg = (s) => s.normalize("NFC").replace(/[\\/:*?"<>|]+/g, "_").replace(/^\.+/, "").trim();
 const joinDir = (...parts) => parts.filter(Boolean).flatMap((p) => p.split("/")).filter(Boolean).join("/");
+// Sanitized per segment, so neither the type nor a typeDirs value can climb out of uploadRoot.
+const typeDir = (type) => joinDir(...String(config().typeDirs[type] ?? type).split("/").map(seg));
 
 // Local folder and its synced copy on the Foundry machine, for images or music.
 const roots = (cfg, kind = "image") => kind === "music"
@@ -152,7 +170,9 @@ async function ensureUploaded(image, type, subfolder, overwrite = false, kind = 
   const local = toLocalPath(image, kind);
   if (!local) return { path: image, uploaded: false };
   const cfg = config();
-  const dir = joinDir(cfg.uploadRoot, typeDir(type), subfolder && seg(subfolder));
+  const td = typeDir(type);
+  if (!td) throw new Error(`Недопустимый тип: ${type}`);
+  const dir = joinDir(cfg.uploadRoot, td, subfolder && seg(subfolder));
   const name = seg(path.basename(local));
   let sshNote;
   if (cfg.ssh.host && cfg.ssh.dataRoot) {
@@ -178,7 +198,8 @@ server.tool("foundry_status", "Подключён ли Foundry, мир, сист
   wrap(async () => ({
     connected: !!sock, ...(hello || {}),
     ...(wsError ? { wsError } : {}),
-    config: { ...config(), ...(config().port !== PORT ? { portNote: `порт ${PORT}, смена порта — после перезапуска` } : {}) },
+    ...(!sock && authError ? { authError } : {}),
+    config: { ...config(), token: config().token ? "***" : "", ...(config().port !== PORT ? { portNote: `порт ${PORT}, смена порта — после перезапуска` } : {}) },
   })));
 
 server.tool("foundry_list", "Список актёров / сцен / журналов (имя, id, папка).",
