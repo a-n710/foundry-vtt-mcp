@@ -1,0 +1,30 @@
+{
+  "id": "my-scene-defaults",
+  "title": "My Scene Defaults",
+  "esmodules": ["set-default.js"],
+  "version": "1.0.0",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "description": "<p>I will define default scene rules that I use</p>",
+  "flags": {
+    "canUpload": true
+  },
+  "languages": [
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "languages/en.json"
+    }
+  ],
+  "relationships": {
+    "recommended": [
+      {
+        "id": "lib-wrapper",
+        "type": "module",
+        "reason": "Applies scene defaults to scenes imported from a JSON file."
+      }
+    ]
+  }
+}

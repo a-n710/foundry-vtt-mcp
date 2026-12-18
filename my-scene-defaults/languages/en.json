@@ -1,0 +1,77 @@
+{
+  "my-scene-defaults": {
+    "Choices": {
+      "Ignore": "Leave unchanged",
+      "Enable": "Always enable",
+      "Disable": "Always disable"
+    },
+    "Settings": {
+      "Scene": {
+        "Label": "Scene Settings",
+        "OverrideColor": {
+          "Name": "Override scene background colour",
+          "Hint": "When disabled, new scenes keep their own background colour and the picker below is ignored."
+        },
+        "Color": {
+          "Name": "Default scene background colour",
+          "Hint": "Hex colour applied to the background of newly created scenes."
+        },
+        "Grid": {
+          "Name": "Default grid type",
+          "Hint": "Grid type applied to new scenes. Choose 'Leave unchanged' to keep whatever the scene would otherwise use."
+        },
+        "TokenVision": {
+          "Name": "Token vision",
+          "Hint": "Whether new scenes have token vision enabled. Choose 'Leave unchanged' to keep the scene's own setting."
+        },
+        "OverridePadding": {
+          "Name": "Override scene padding",
+          "Hint": "When disabled, new scenes keep their own padding and the slider below is ignored."
+        },
+        "Padding": {
+          "Name": "Scene padding",
+          "Hint": "Padding around the scene, as a percentage of scene size. The Foundry default is 25%."
+        }
+      },
+      "Token": {
+        "Label": "Token Settings",
+        "Size": {
+          "Name": "Size",
+          "Hint": "New size (X and Y) applied to the newly created tokens."
+        },
+        "OverrideSize": {
+          "Name": "Override Token Size",
+          "Hint": "When disabled, new tokens keep their original size."
+        },
+        "Scale": {
+          "Name": "Scale",
+          "Hint": "New size applied to the newly created tokens."
+        },
+        "OverrideScale": {
+          "Name": "Override Token Scale",
+          "Hint": "When disabled, new tokens keep their original scale."
+        },
+        "ActorTypes": {
+          "Name": "Applicable Actor Types",
+          "Hint": "Limit actors this setting should be applied to."
+        },
+        "Movement": {
+          "Name": "Default Movement Type",
+          "Hint": "Set default movement type for actors. Choose 'Leave unchanged' to keep whatever the scene would otherwise use."
+        }
+      },
+      "ApplyToImports": {
+        "Name": "Apply to imported and duplicated scenes",
+        "Hint": "When enabled, scenes brought in from compendiums, adventures or a JSON file are overridden too. When disabled, they keep their own settings."
+      },
+      "Debug": {
+        "Name": "Log decisions to the console",
+        "Hint": "Prints what the module applies to each new scene. For troubleshooting."
+      }
+    },
+    "Warnings": {
+      "NoLibWrapper": "My Scene Defaults requires the libWrapper module to modify scenes imported from a JSON file. Defaults still apply to scenes you create, duplicate, or import from a compendium."
+    }
+  }
+}
+
