@@ -55,6 +55,14 @@
           "Name": "Applicable Actor Types",
           "Hint": "Limit actors this setting should be applied to."
         },
+        "MinElevation": {
+          "Name": "Raise new tokens to elevation 1",
+          "Hint": "New tokens of the applicable actor types below elevation 1 are placed at elevation 1. A higher elevation is kept."
+        },
+        "RestrictsLight": {
+          "Name": "Tokens block light",
+          "Hint": "Tokens of the applicable actor types block light. Not saved on the token: applies while the module is active. To exclude one token, run token.document.setFlag(\"my-scene-defaults\", \"noLightBlock\", true) in the console or a macro."
+        },
         "Movement": {
           "Name": "Default Movement Type",
           "Hint": "Default movement type for new actors' tokens. Choose 'Leave unchanged' to keep the actor's own setting."

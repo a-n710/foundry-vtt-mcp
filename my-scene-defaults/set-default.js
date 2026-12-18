@@ -230,6 +230,25 @@ Hooks.once("init", () => {
 
   for (const [key, cfg] of Object.entries(ACTOR_DEFAULTS)) registerDefault(key, cfg);
 
+  game.settings.register(MODULE_ID, "tokenMinElevation1", {
+    name: "my-scene-defaults.Settings.Token.MinElevation.Name",
+    hint: "my-scene-defaults.Settings.Token.MinElevation.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, "tokenRestrictsLight", {
+    name: "my-scene-defaults.Settings.Token.RestrictsLight.Name",
+    hint: "my-scene-defaults.Settings.Token.RestrictsLight.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+    onChange: () => canvas.tokens?.placeables.forEach(applyLightBlock)
+  });
+
   game.settings.register(MODULE_ID, "applyToImports", {
     name: "Apply to imported and duplicated scenes",
     hint: "When enabled, scenes brought in from compendiums, adventures or JSON are overridden too. When disabled, they keep their own settings.",
@@ -352,6 +371,26 @@ function processActorChanges(actor, data, options) {
 
 Hooks.on("preCreateScene", (scene, data, options) => void processChanges(scene, data, options));
 Hooks.on("preCreateActor", (actor, data, options) => void processActorChanges(actor, data, options));
+
+// New tokens of the selected actor types are raised to elevation 1; a higher elevation is kept.
+Hooks.on("preCreateToken", (doc, data) => {
+  if (!game.settings.get(MODULE_ID, "tokenMinElevation1")) return;
+  if (!appliesToActorType(doc.actor?.type)) return;
+  if ((data.elevation ?? 0) < 1) doc.updateSource({ elevation: 1 });
+});
+
+// restrictsLight lives on the token's mesh, not in the document: it isn't saved, so it is set again
+// on every draw, on every client. Per-token opt-out: flags.my-scene-defaults.noLightBlock.
+function applyLightBlock(token) {
+  if (!token?.mesh) return;
+  const enabled = game.settings.get(MODULE_ID, "tokenRestrictsLight")
+    && appliesToActorType(token.actor?.type)
+    && !token.document.getFlag(MODULE_ID, "noLightBlock");
+  if (token.mesh.restrictsLight !== enabled) token.mesh.restrictsLight = enabled;
+}
+Hooks.on("drawToken", applyLightBlock);
+Hooks.on("refreshToken", applyLightBlock);
+Hooks.on("canvasReady", () => canvas.tokens?.placeables.forEach(applyLightBlock));
 
 function sceneImportWrapper(wrapped, json, ...rest) {
   let payload = json;
