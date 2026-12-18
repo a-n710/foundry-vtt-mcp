@@ -45,7 +45,7 @@
         },
         "Scale": {
           "Name": "Scale",
-          "Hint": "New size applied to the newly created tokens."
+          "Hint": "Image scale applied to the newly created tokens."
         },
         "OverrideScale": {
           "Name": "Override Token Scale",
@@ -57,7 +57,7 @@
         },
         "Movement": {
           "Name": "Default Movement Type",
-          "Hint": "Set default movement type for actors. Choose 'Leave unchanged' to keep whatever the scene would otherwise use."
+          "Hint": "Default movement type for new actors' tokens. Choose 'Leave unchanged' to keep the actor's own setting."
         }
       },
       "ApplyToImports": {

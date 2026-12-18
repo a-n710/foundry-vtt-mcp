@@ -184,7 +184,7 @@ function log(level, ...args) {
 }
 
 
-function registerDefault(key, cfg, group = null) {
+function registerDefault(key, cfg) {
   if (cfg.gate) {
     game.settings.register(MODULE_ID, cfg.gate.key, {
       name: cfg.gate.name,
@@ -214,7 +214,7 @@ Hooks.once("init", () => {
   sceneHasLevels = "levels" in fields; //V14+
   sceneHasBackgroundColor = "backgroundColor" in fields; //V13
  
-  for (const [key, cfg] of Object.entries(SCENE_DEFAULTS)) registerDefault(key, cfg, {"id": "scene", "label": "my-scene-defaults.Settings.Scene.Label"});
+  for (const [key, cfg] of Object.entries(SCENE_DEFAULTS)) registerDefault(key, cfg);
 
   game.settings.register(MODULE_ID, "actorTypes", {
     name: "my-scene-defaults.Settings.Token.ActorTypes.Name",
@@ -228,7 +228,7 @@ Hooks.once("init", () => {
     default: getActorTypes()
   });
 
-  for (const [key, cfg] of Object.entries(ACTOR_DEFAULTS)) registerDefault(key, cfg, {"id": "token", "label": "my-scene-defaults.Settings.Token.Label"});
+  for (const [key, cfg] of Object.entries(ACTOR_DEFAULTS)) registerDefault(key, cfg);
 
   game.settings.register(MODULE_ID, "applyToImports", {
     name: "Apply to imported and duplicated scenes",
@@ -328,7 +328,8 @@ function processChanges(scene, data, options) {
       }
     }
   }
-  log("debug", "doChanges done, scene = ", JSON.parse(JSON.stringify(scene)));
+  // Snapshot only when debugging: serializing the whole scene on every create is wasted work.
+  if (game.settings.get(MODULE_ID, "debug")) log("debug", "doChanges done, scene = ", JSON.parse(JSON.stringify(scene)));
   return changes;
 }
 
