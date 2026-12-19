@@ -383,6 +383,9 @@ Hooks.on("preCreateToken", (doc, data) => {
 // on every draw, on every client. Per-token opt-out: flags.my-scene-defaults.noLightBlock.
 function applyLightBlock(token) {
   if (!token?.mesh) return;
+  // v14 hover-fades any primary object above the cursor's elevation (the level base), like a roof.
+  // Core never turns that off for tokens, so tokens raised to elevation 1 would fade under the mouse.
+  if (token.mesh.hoverFade) token.mesh.hoverFade = false;
   const enabled = game.settings.get(MODULE_ID, "tokenRestrictsLight")
     && appliesToActorType(token.actor?.type)
     && !token.document.getFlag(MODULE_ID, "noLightBlock");
